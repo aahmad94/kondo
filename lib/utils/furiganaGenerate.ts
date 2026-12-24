@@ -1,10 +1,7 @@
 import fs from 'fs';
 import path from 'path';
+import { completeChat } from '@/lib/gpt/completeChat';
 import { normalizeFuriganaHtml } from './furiganaHtml';
-
-function appOrigin(): string {
-  return process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000';
-}
 
 /**
  * The language study prompt tells the model to answer as numbered 1/ 2/ 3/ 4/
@@ -15,21 +12,12 @@ export async function generateFuriganaMarkup(japaneseText: string): Promise<stri
   const promptPath = path.join(process.cwd(), 'prompts', 'furigana_prompt.txt');
   const systemPrompt = fs.readFileSync(promptPath, 'utf-8');
 
-  const response = await fetch(`${appOrigin()}/api/openai`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      prompt: japaneseText,
-      systemPrompt,
-    }),
-  });
+  const result = await completeChat([
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: japaneseText },
+  ]);
 
-  if (!response.ok) {
-    throw new Error('Failed to generate furigana');
-  }
-
-  const data = await response.json();
-  const normalized = normalizeFuriganaHtml(typeof data.result === 'string' ? data.result : '');
+  const normalized = normalizeFuriganaHtml(typeof result === 'string' ? result : '');
   if (!normalized) {
     throw new Error('Furigana model returned an unusable result');
   }
