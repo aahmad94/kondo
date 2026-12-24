@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { Inngest } from 'inngest';
 import { prisma, ensureDefaultDecksAndSeeds } from '@/lib';
+import { requirePagesSessionUser } from '@/lib/user/session';
 
 const inngest = new Inngest({ id: 'Kondo' });
 
@@ -12,10 +13,13 @@ export default async function handler(
     return res.status(405).json({ message: 'Method not allowed' });
   }
 
-  const { userId, languageId } = req.body;
+  const userId = await requirePagesSessionUser(req, res);
+  if (!userId) return;
 
-  if (!userId || !languageId) {
-    return res.status(400).json({ message: 'User ID and Language ID are required' });
+  const { languageId } = req.body;
+
+  if (!languageId) {
+    return res.status(400).json({ message: 'Language ID is required' });
   }
 
   try {
@@ -51,4 +55,4 @@ export default async function handler(
     console.error('Error updating language preference:', error);
     return res.status(500).json({ message: 'Error updating language preference' });
   }
-} 
+}

@@ -97,7 +97,6 @@ export default function CreateDeckModal({
         },
         body: JSON.stringify({
           title: titleToUse,
-          userId: session.userId,
         }),
       });
 

@@ -1,8 +1,7 @@
 import { NextApiRequest, NextApiResponse } from 'next';
-import { getServerSession } from 'next-auth';
 import fs from 'fs';
 import path from 'path';
-import { authOptions } from './auth/[...nextauth]';
+import { requirePagesSessionUser } from '@/lib/user/session';
 import {
   checkResponseQuota,
   incrementResponseUsage,
@@ -38,12 +37,8 @@ export default async function handler(
   }
 
   try {
-    const session = await getServerSession(req, res, authOptions);
-    const userId = (session as any)?.userId || (session?.user as any)?.id;
-
-    if (!userId) {
-      return res.status(401).json({ message: 'Unauthorized' });
-    }
+    const userId = await requirePagesSessionUser(req, res);
+    if (!userId) return;
 
     if (!process.env.XAI_API_KEY) {
       return res.status(503).json({ message: 'XAI_API_KEY is not configured' });

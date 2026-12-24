@@ -55,8 +55,8 @@ export function StatsContent({ selectedLanguage }: StatsContentProps) {
       
       try {
         const [statsRes, streakRes] = await Promise.all([
-          fetch(`/api/getUserResponseStats?userId=${session.userId}&language=${selectedLanguage}`),
-          fetch(`/api/getUserStreak?userId=${session.userId}`)
+          fetch(`/api/getUserResponseStats?language=${selectedLanguage}`),
+          fetch('/api/getUserStreak')
         ]);
 
         if (statsRes.ok) {

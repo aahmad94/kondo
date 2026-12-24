@@ -80,7 +80,7 @@ export default function Decks({
   const fetchDecks = async (userId: string) => {
     try {
       setIsLoading(true);
-      const response = await fetch(`/api/getBookmarks?userId=${userId}`);
+      const response = await fetch('/api/getBookmarks');
       if (!response.ok) {
         throw new Error('Failed to fetch decks');
       }
@@ -126,7 +126,6 @@ export default function Decks({
           },
           body: JSON.stringify({
             title,
-            userId,
           }),
         });
 
@@ -236,7 +235,6 @@ export default function Decks({
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            userId: session.userId,
             bookmarkId: deckToDelete.id,
           }),
         });

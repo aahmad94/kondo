@@ -35,7 +35,7 @@ export default function LanguageSelector({ onClearDeck, onLanguageChange }: Lang
 
         // Fetch user's language preference if logged in
         if (session?.userId) {
-          const preferenceResponse = await fetch(`/api/getUserLanguagePreference?userId=${session.userId}`);
+          const preferenceResponse = await fetch('/api/getUserLanguagePreference');
           if (preferenceResponse.ok) {
             const { languageId } = await preferenceResponse.json();
             const userLanguage = languagesData.find((lang: Language) => lang.id === languageId);
@@ -84,7 +84,6 @@ export default function LanguageSelector({ onClearDeck, onLanguageChange }: Lang
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          userId: session.userId,
           languageId: language.id,
         }),
       });

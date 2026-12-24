@@ -1,9 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/pages/api/auth/[...nextauth]';
 import { convertTextToSpeech } from '@/lib';
 import { getCommunityAudio } from '@/lib/community';
-import prisma from '@/lib/database/prisma';
+import { requireSessionUser, resolveStudyResource } from '@/lib/user/session';
 import {
   isQuotaExceededError,
   quotaExceededResponse,
@@ -16,8 +14,7 @@ import {
 // how many times the play button is pressed.
 export async function POST(request: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session as any)?.userId || (session?.user as any)?.id;
+    const userId = await requireSessionUser();
     if (!userId) {
       return NextResponse.json(
         { success: false, error: 'Unauthorized' },
@@ -43,21 +40,17 @@ export async function POST(request: Request) {
     // in either table) but still forward the id to the service so per-day
     // dedup works against the stable client-side temp id.
     if (hasResponseId && !isTempResponseId) {
-      // Determine if this is a community response or GPT response
-      const [communityResponse, gptResponse] = await Promise.all([
-        prisma.communityResponse.findUnique({
-          where: { id: responseId },
-          select: { id: true }
-        }),
-        prisma.gPTResponse.findUnique({
-          where: { id: responseId },
-          select: { id: true }
-        })
-      ]);
+      const resource = await resolveStudyResource(userId, responseId);
+      if ('ok' in resource && resource.ok === false) {
+        return NextResponse.json(
+          { success: false, error: resource.error },
+          { status: resource.status }
+        );
+      }
 
-      if (communityResponse) {
+      if ('kind' in resource && resource.kind === 'community') {
         result = await getCommunityAudio(responseId, text, language, userId);
-      } else if (gptResponse) {
+      } else if ('kind' in resource && resource.kind === 'gpt') {
         result = await convertTextToSpeech(text, language, responseId, userId);
       } else {
         result = await convertTextToSpeech(text, language, undefined, userId);

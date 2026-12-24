@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { updateGPTResponseRank } from '@/lib';
+import { assertOwnedGptResponse, requirePagesSessionUser } from '@/lib/user/session';
 
 export default async function handler(
   req: NextApiRequest,
@@ -8,6 +9,9 @@ export default async function handler(
   if (req.method !== 'PATCH') {
     return res.status(405).json({ message: 'Method not allowed' });
   }
+
+  const userId = await requirePagesSessionUser(req, res);
+  if (!userId) return;
 
   const { gptResponseId, rank } = req.body;
 
@@ -20,6 +24,11 @@ export default async function handler(
   }
 
   try {
+    const owned = await assertOwnedGptResponse(userId, gptResponseId);
+    if (!owned.ok) {
+      return res.status(owned.status).json({ message: owned.error });
+    }
+
     const updatedResponse = await updateGPTResponseRank(gptResponseId, rank);
     return res.status(200).json(updatedResponse);
   } catch (error) {
@@ -29,4 +38,4 @@ export default async function handler(
     console.error('Error in updateGPTResponseRank endpoint:', error);
     return res.status(500).json({ message: 'Error updating GPT response rank' });
   }
-} 
+}

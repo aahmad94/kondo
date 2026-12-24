@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { prisma } from '@/lib';
+import { assertOwnedGptResponse, requirePagesSessionUser } from '@/lib/user/session';
 
 export default async function handler(
   req: NextApiRequest,
@@ -8,6 +9,9 @@ export default async function handler(
   if (req.method !== 'DELETE') {
     return res.status(405).json({ message: 'Method not allowed' });
   }
+
+  const userId = await requirePagesSessionUser(req, res);
+  if (!userId) return;
 
   if (!req.body) {
     return res.status(400).json({ message: 'Request body is required' });
@@ -20,6 +24,25 @@ export default async function handler(
   }
 
   try {
+    const owned = await assertOwnedGptResponse(userId, gptResponseId);
+    if (!owned.ok) {
+      return res.status(owned.status).json({ message: owned.error });
+    }
+
+    const bookmarkIds = bookmarks && typeof bookmarks === 'object'
+      ? Object.keys(bookmarks)
+      : [];
+
+    if (bookmarkIds.length > 0) {
+      const ownedBookmarks = await prisma.bookmark.findMany({
+        where: { id: { in: bookmarkIds }, userId },
+        select: { id: true },
+      });
+      if (ownedBookmarks.length !== bookmarkIds.length) {
+        return res.status(403).json({ message: 'Forbidden' });
+      }
+    }
+
     // Use transaction to ensure atomicity
     await prisma.$transaction(async (tx) => {
       // Check if this is an imported response and get community import info
@@ -29,12 +52,12 @@ export default async function handler(
       });
 
       // Disconnect all bookmarks first
-      if (bookmarks && Object.keys(bookmarks).length > 0) {
+      if (bookmarkIds.length > 0) {
         await tx.gPTResponse.update({
           where: { id: gptResponseId },
           data: {
             bookmarks: {
-              disconnect: Object.keys(bookmarks).map(id => ({ id }))
+              disconnect: bookmarkIds.map(id => ({ id }))
             }
           }
         });
@@ -43,8 +66,9 @@ export default async function handler(
         await tx.bookmark.updateMany({
           where: {
             id: {
-              in: Object.keys(bookmarks)
-            }
+              in: bookmarkIds
+            },
+            userId,
           },
           data: { updatedAt: new Date() }
         });

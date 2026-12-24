@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { prisma } from '@/lib';
+import { assertOwnedBookmark, requirePagesSessionUser } from '@/lib/user/session';
 
 export default async function handler(
   req: NextApiRequest,
@@ -9,9 +10,12 @@ export default async function handler(
     return res.status(405).json({ message: 'Method not allowed' });
   }
 
-  const { bookmarkId, userId, page, limit } = req.query;
+  const userId = await requirePagesSessionUser(req, res);
+  if (!userId) return;
 
-  if (!bookmarkId || !userId || typeof userId !== 'string' || typeof bookmarkId !== 'string') {
+  const { bookmarkId, page, limit } = req.query;
+
+  if (!bookmarkId || typeof bookmarkId !== 'string') {
     return res.status(400).json({ message: 'Missing required parameters' });
   }
 
@@ -21,24 +25,18 @@ export default async function handler(
   const offset = (pageNum - 1) * limitNum;
 
   try {
-    // First get the bookmark to get its languageId
-    const bookmarkInfo = await prisma.bookmark.findUnique({
-      where: {
-        id: bookmarkId
-      },
-      select: {
-        languageId: true
-      }
-    });
-
-    if (!bookmarkInfo) {
-      return res.status(404).json({ message: 'Bookmark not found' });
+    const owned = await assertOwnedBookmark(userId, bookmarkId);
+    if (!owned.ok) {
+      return res.status(owned.status).json({ message: owned.error });
     }
+
+    const bookmarkInfo = owned.bookmark;
 
     // Get responses and total count
     const [responses, totalCount] = await Promise.all([
       prisma.gPTResponse.findMany({
         where: {
+          userId,
           bookmarks: {
             some: {
               id: bookmarkId
@@ -85,6 +83,7 @@ export default async function handler(
       }),
       prisma.gPTResponse.count({
         where: {
+          userId,
           bookmarks: {
             some: {
               id: bookmarkId
@@ -95,22 +94,8 @@ export default async function handler(
       })
     ]);
 
-    const bookmark = await prisma.bookmark.findUnique({
-      where: {
-        id: bookmarkId
-      },
-      select: {
-        id: true,
-        title: true
-      }
-    });
-
-    if (!bookmark) {
-      return res.status(404).json({ message: 'Bookmark not found' });
-    }
-
     const bookmarkDict: Record<string, string> = {
-      [bookmark.id]: bookmark.title
+      [bookmarkInfo.id]: bookmarkInfo.title
     };
 
     const formattedResponses = responses.map(response => {
@@ -118,7 +103,7 @@ export default async function handler(
       // For local responses: check if there's an active originalCommunityPost
       // For imported responses: they can't be shared (handled by source check in frontend)
       const isSharedToCommunity = response.source === 'local' && response.originalCommunityPost?.isActive === true;
-      
+
       return {
         ...response,
         decks: bookmarkDict,

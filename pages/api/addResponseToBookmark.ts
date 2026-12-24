@@ -2,13 +2,16 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import { prisma } from '@/lib';
 import { updateStreakOnActivity } from '@/lib/user/streakService';
 import { migrateQuotaConsumption } from '@/lib/stripe/subscriptionService';
+import { assertOwnedBookmark, requirePagesSessionUser } from '@/lib/user/session';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method === 'POST') {
-    const { bookmarkId, gptResponseContent, userId, cachedAudio, desktopBreakdownContent, mobileBreakdownContent, furigana, isFuriganaEnabled, isPhoneticEnabled, isKanaEnabled, responseType, tempResponseId, timezone } = req.body as {
+    const userId = await requirePagesSessionUser(req, res);
+    if (!userId) return;
+
+    const { bookmarkId, gptResponseContent, cachedAudio, desktopBreakdownContent, mobileBreakdownContent, furigana, isFuriganaEnabled, isPhoneticEnabled, isKanaEnabled, responseType, tempResponseId, timezone } = req.body as {
       bookmarkId: string;
       gptResponseContent: string;
-      userId: string;
       cachedAudio?: { audio: string; mimeType: string } | null;
       desktopBreakdownContent?: string | null;
       mobileBreakdownContent?: string | null;
@@ -22,15 +25,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     };
 
     try {
-      // First, get the bookmark to get its languageId
-      const bookmark = await prisma.bookmark.findUnique({
-        where: { id: bookmarkId },
-        select: { languageId: true }
-      });
-
-      if (!bookmark) {
-        return res.status(404).json({ error: 'Bookmark not found' });
+      if (!bookmarkId) {
+        return res.status(400).json({ error: 'Bookmark ID is required' });
       }
+
+      const owned = await assertOwnedBookmark(userId, bookmarkId);
+      if (!owned.ok) {
+        return res.status(owned.status).json({ error: owned.error });
+      }
+
+      const bookmark = owned.bookmark;
 
       // Create a new GPT response and link it to the bookmark using unchecked create
       const newResponse = await prisma.gPTResponse.create({

@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getUserResponseStats } from '@/lib';
+import { requirePagesSessionUser } from '@/lib/user/session';
 
 export default async function handler(
   req: NextApiRequest,
@@ -9,11 +10,10 @@ export default async function handler(
     return res.status(405).json({ message: 'Method not allowed' });
   }
 
-  const { userId, language } = req.query;
+  const userId = await requirePagesSessionUser(req, res);
+  if (!userId) return;
 
-  if (!userId || typeof userId !== 'string') {
-    return res.status(400).json({ message: 'User ID is required' });
-  }
+  const { language } = req.query;
 
   if (!language || typeof language !== 'string') {
     return res.status(400).json({ message: 'Language is required' });
@@ -26,4 +26,4 @@ export default async function handler(
     console.error('Error fetching user response stats:', error);
     return res.status(500).json({ message: 'Error fetching user response stats' });
   }
-} 
+}
