@@ -18,6 +18,12 @@ export async function POST(request: Request) {
   try {
     const session = await getServerSession(authOptions);
     const userId = (session as any)?.userId || (session?.user as any)?.id;
+    if (!userId) {
+      return NextResponse.json(
+        { success: false, error: 'Unauthorized' },
+        { status: 401 }
+      );
+    }
 
     const { text, language, responseId } = await request.json();
 

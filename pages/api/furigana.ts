@@ -1,8 +1,10 @@
 import { NextApiRequest, NextApiResponse } from 'next';
+import { getServerSession } from 'next-auth';
 import { prisma } from '@/lib';
 import { getCommunityFurigana } from '@/lib/community';
 import { generateFuriganaMarkup } from '@/lib/utils/furiganaGenerate';
 import { normalizeFuriganaArray, normalizeFuriganaHtml } from '@/lib/utils/furiganaHtml';
+import { authOptions } from './auth/[...nextauth]';
 
 /**
  * Helper function to generate furigana for multiple expression blocks in a clarification
@@ -92,6 +94,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   try {
+    const session = await getServerSession(req, res, authOptions);
+    const userId = (session as any)?.userId || (session?.user as any)?.id;
+    if (!userId) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
     const { japaneseText, responseId, isClarification, clarificationBlocks } = req.body;
     
     // Handle clarification batch processing

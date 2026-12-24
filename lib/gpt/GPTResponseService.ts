@@ -317,7 +317,7 @@ export async function convertTextToSpeech(text: string, language: string, respon
 
   // Quota gate: counts at most once per (userId, responseId) per UTC day.
   // Throws QuotaExceededError up front if the user is maxed out today.
-  // For unauthenticated callers the gate is a no-op.
+  // Missing userId fails closed in the gate.
   const { commit: commitQuota } = await gateDailyResponseFeature('tts', userId, responseId);
 
   try {
@@ -441,7 +441,7 @@ export async function getBreakdown(text: string, language: string, responseId?: 
 
   // Quota gate: counts at most once per (userId, responseId) per UTC day.
   // Throws QuotaExceededError up front if the user is maxed out today.
-  // For unauthenticated callers the gate is a no-op.
+  // Missing userId fails closed in the gate.
   const { commit: commitQuota } = await gateDailyResponseFeature('breakdown', userId, responseId);
 
   try {
