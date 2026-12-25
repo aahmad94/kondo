@@ -14,7 +14,8 @@ export async function addFurigana(japaneseText: string, hiraganaText?: string, r
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `HTTP error! status: ${response.status}`);
     }
 
     const data = await response.json();
@@ -44,7 +45,8 @@ export async function addFuriganaForClarification(expressionBlocks: Array<{ japa
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.message || `HTTP error! status: ${response.status}`);
     }
 
     const data = await response.json();

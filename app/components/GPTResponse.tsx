@@ -689,7 +689,7 @@ export default function GPTResponse({
 
       if (!res.ok) {
         const error = await res.json();
-        throw new Error(error.error || 'Failed to generate breakdown');
+        throw new Error(error.message || error.error || 'Failed to generate breakdown');
       }
 
       const data = await res.json();

@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next';
 import fs from 'fs';
 import path from 'path';
 import { requirePagesSessionUser } from '@/lib/user/session';
+import { enforcePagesRateLimit } from '@/lib/rateLimitHttp';
 import {
   checkResponseQuota,
   incrementResponseUsage,
@@ -37,6 +38,8 @@ export default async function handler(
   }
 
   try {
+    if (!(await enforcePagesRateLimit(req, res, 'openai'))) return;
+
     const userId = await requirePagesSessionUser(req, res);
     if (!userId) return;
 

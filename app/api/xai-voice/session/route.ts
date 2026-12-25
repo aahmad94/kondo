@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/pages/api/auth/[...nextauth]';
+import { enforceAppRateLimit } from '@/lib/rateLimitHttp';
 import {
   checkVoiceChatQuota,
   incrementVoiceChatUsage,
@@ -15,6 +16,9 @@ const XAI_VOICE_MODEL = 'grok-voice-think-fast-2.0';
 
 export async function POST(request: Request) {
   try {
+    const limited = await enforceAppRateLimit(request, 'voice');
+    if (limited) return limited;
+
     const session = await getServerSession(authOptions);
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

@@ -205,8 +205,8 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
 
       if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || 'Failed to generate speech');
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.message || error.error || 'Failed to generate speech');
       }
 
       const data = await res.json();

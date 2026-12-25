@@ -20,6 +20,7 @@ import {
   type SubscriptionData
 } from "@/lib/email";
 import { prisma } from "@/lib/database";
+import { enforceActionRateLimit } from "@/lib/rateLimitHttp";
 
 // Type definitions for return values
 type ActionResult<T = any> = {
@@ -93,6 +94,11 @@ export async function sendManualDailyEmailAction(): Promise<ActionResult> {
     
     if (!session?.userId) {
       throw new Error('Unauthorized: No user session found');
+    }
+
+    const limited = await enforceActionRateLimit('email', session.userId);
+    if (!limited.ok) {
+      return { success: false, error: limited.error };
     }
 
     await sendDailyDigest(session.userId, false); // false = real email
@@ -242,6 +248,11 @@ export async function subscribeToLanguageEmailsAction(
     // Validate email format
     if (!validateEmailAddress(email)) {
       throw new Error('Invalid email address format');
+    }
+
+    const limited = await enforceActionRateLimit('email', session.userId);
+    if (!limited.ok) {
+      return { success: false, error: limited.error };
     }
 
     // Get language information
@@ -483,6 +494,11 @@ export async function sendLanguageTestEmailAction(
     
     if (!session?.userId) {
       throw new Error('Unauthorized: No user session found');
+    }
+
+    const limited = await enforceActionRateLimit('email', session.userId);
+    if (!limited.ok) {
+      return { success: false, error: limited.error };
     }
 
     // Get language information
