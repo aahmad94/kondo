@@ -3,17 +3,32 @@ import { prisma } from '@/lib';
 import { getCommunityFurigana } from '@/lib/community';
 import { generateFuriganaMarkup } from '@/lib/utils/furiganaGenerate';
 import { normalizeFuriganaArray, normalizeFuriganaHtml } from '@/lib/utils/furiganaHtml';
+import { requirePagesSessionUser, resolveStudyResource } from '@/lib/user/session';
 
 /**
  * Helper function to generate furigana for multiple expression blocks in a clarification
  */
 async function handleClarificationFurigana(
+  userId: string,
   blocks: Array<{ japaneseText: string; hiraganaText: string }>,
   responseId: string | undefined,
   res: NextApiResponse
 ) {
-  // Check cache first if responseId provided
-  if (responseId && responseId !== 'null' && responseId !== 'undefined' && !responseId.includes('temp') && !responseId.includes('block')) {
+  const canUsePersistedId = Boolean(
+    responseId &&
+    responseId !== 'null' &&
+    responseId !== 'undefined' &&
+    !responseId.includes('temp') &&
+    !responseId.includes('block')
+  );
+
+  if (canUsePersistedId && responseId) {
+    const resource = await resolveStudyResource(userId, responseId);
+    if ('ok' in resource && resource.ok === false) {
+      return res.status(resource.status).json({ error: resource.error });
+    }
+
+    // Check cache first if responseId provided
     try {
       const [communityResponse, gptResponse] = await Promise.all([
         prisma.communityResponse.findUnique({
@@ -52,26 +67,16 @@ async function handleClarificationFurigana(
   const furiganaArrayString = JSON.stringify(furiganaResults);
 
   // Cache if responseId provided and valid
-  if (responseId && !responseId.includes('temp') && !responseId.includes('block')) {
+  if (canUsePersistedId && responseId) {
     try {
-      const [communityExists, gptExists] = await Promise.all([
-        prisma.communityResponse.findUnique({
-          where: { id: responseId },
-          select: { id: true }
-        }),
-        prisma.gPTResponse.findUnique({
-          where: { id: responseId },
-          select: { id: true }
-        })
-      ]);
-
-      if (communityExists) {
+      const resource = await resolveStudyResource(userId, responseId);
+      if ('kind' in resource && resource.kind === 'community') {
         await prisma.communityResponse.update({
           where: { id: responseId },
           data: { furigana: furiganaArrayString }
         });
         console.log(`Cached clarification furigana array for community response ${responseId}`);
-      } else if (gptExists) {
+      } else if ('kind' in resource && resource.kind === 'gpt') {
         await prisma.gPTResponse.update({
           where: { id: responseId },
           data: { furigana: furiganaArrayString }
@@ -92,36 +97,32 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   try {
+    const userId = await requirePagesSessionUser(req, res);
+    if (!userId) return;
+
     const { japaneseText, responseId, isClarification, clarificationBlocks } = req.body;
-    
+
     // Handle clarification batch processing
     if (isClarification && clarificationBlocks && Array.isArray(clarificationBlocks)) {
-      return await handleClarificationFurigana(clarificationBlocks, responseId, res);
+      return await handleClarificationFurigana(userId, clarificationBlocks, responseId, res);
     }
-    
+
     if (!japaneseText) {
       return res.status(400).json({ error: 'Japanese text is required' });
     }
 
     // Check if responseId is provided and valid (not null, undefined, empty string, or temp)
     if (responseId && responseId !== 'null' && responseId !== 'undefined' && !responseId.includes('temp')) {
-      // Determine if this is a community response or GPT response
-      const [communityResponse, gptResponse] = await Promise.all([
-        prisma.communityResponse.findUnique({
-          where: { id: responseId },
-          select: { id: true }
-        }),
-        prisma.gPTResponse.findUnique({
-          where: { id: responseId },
-          select: { id: true }
-        })
-      ]);
+      const resource = await resolveStudyResource(userId, responseId);
+      if ('ok' in resource && resource.ok === false) {
+        return res.status(resource.status).json({ error: resource.error });
+      }
 
-      if (communityResponse) {
+      if ('kind' in resource && resource.kind === 'community') {
         // Handle community response with caching
         const result = await getCommunityFurigana(responseId, japaneseText);
         return res.status(200).json(result);
-      } else if (gptResponse) {
+      } else if ('kind' in resource && resource.kind === 'gpt') {
         // Handle regular GPT response (existing logic)
         // Check for cached furigana first
         try {
@@ -153,13 +154,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // If responseId is provided and it's not a temp response, try to cache the furigana result
     if (responseId && !responseId.includes('temp')) {
       try {
-        // First check if the record exists before trying to update
-        const existingRecord = await prisma.gPTResponse.findUnique({
-          where: { id: responseId },
-          select: { id: true }
-        });
-
-        if (existingRecord) {
+        const resource = await resolveStudyResource(userId, responseId);
+        if ('kind' in resource && resource.kind === 'gpt') {
           await prisma.gPTResponse.update({
             where: { id: responseId },
             data: { furigana: furiganaResult }
@@ -178,4 +174,4 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     console.error('Error generating furigana:', error);
     res.status(500).json({ error: 'Failed to generate furigana' });
   }
-} 
+}

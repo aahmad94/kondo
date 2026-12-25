@@ -385,8 +385,10 @@ export async function gateDailyResponseFeature(
   userId: string | null | undefined,
   responseId: string | null | undefined,
 ): Promise<{ commit: () => Promise<void> }> {
-  // Anonymous / unauthenticated callers are never gated.
-  if (!userId) return { commit: async () => {} };
+  // Fail closed: breakdown/TTS spend must be tied to a signed-in user.
+  if (!userId) {
+    throw new Error('Unauthorized');
+  }
 
   const willCount = await shouldCountConsumption(userId, feature, responseId);
   if (!willCount) return { commit: async () => {} };

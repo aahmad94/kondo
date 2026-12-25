@@ -72,7 +72,7 @@ export default function Home() {
 
     // Always fetch from DB to catch changes made on other devices/sessions
     Promise.all([
-      fetch(`/api/getUserLanguagePreference?userId=${session.userId}`).then(r => r.json()),
+      fetch('/api/getUserLanguagePreference').then(r => r.json()),
       fetch('/api/getLanguages').then(r => r.json()),
     ])
       .then(([preference, languages]) => {
@@ -143,7 +143,7 @@ export default function Home() {
           return;
         }
         if (landingPage === 'dojo') {
-          const bookmarksRes = await fetch(`/api/getBookmarks?userId=${session.userId}`);
+          const bookmarksRes = await fetch('/api/getBookmarks');
           if (!bookmarksRes.ok) {
             handleDeckSelect(null, null);
             return;

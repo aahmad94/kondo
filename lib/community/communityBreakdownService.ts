@@ -1,11 +1,9 @@
 import 'server-only';
 import prisma from '../database/prisma';
 import { gateDailyResponseFeature } from '../stripe/subscriptionService';
-import { DEFAULT_LLM_MODEL } from '../gpt/aiConfig';
+import { completeChat } from '../gpt/completeChat';
 import fs from 'fs';
 import path from 'path';
-
-const appUrl = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000';
 
 /**
  * Gets or generates breakdown for a community response with caching.
@@ -141,24 +139,16 @@ async function generateCommunityBreakdown(
     const breakdownSystemPrompt = fs.readFileSync(breakdownPromptPath, 'utf8');
 
     // Generate new breakdown using dedicated breakdown prompt
-    const response = await fetch(`${appUrl}/api/openai`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ 
-        prompt: combinedContent,
-        systemPrompt: breakdownSystemPrompt,
-        model: DEFAULT_LLM_MODEL
-      }),
-    });
+    const breakdown = await completeChat([
+      { role: 'system', content: breakdownSystemPrompt },
+      { role: 'user', content: combinedContent },
+    ]);
 
-    if (!response.ok) {
+    if (!breakdown) {
       throw new Error('Failed to generate breakdown');
     }
 
-    const data = await response.json();
-    return data.result;
+    return breakdown;
   } catch (error) {
     console.error('Error generating community breakdown:', error);
     throw error;

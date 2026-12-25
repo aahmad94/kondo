@@ -441,7 +441,7 @@ export default function ChatBox({
         setBookmarkLoadingMore(true);
       }
       
-      const res = await fetch(`/api/getBookmarkResponses?userId=${userId}&bookmarkId=${deckId}&page=${page}&limit=20`);
+      const res = await fetch(`/api/getBookmarkResponses?bookmarkId=${deckId}&page=${page}&limit=20`);
       if (!res.ok) {
         throw new Error(`HTTP error! status: ${res.status}`);
       }
@@ -511,7 +511,7 @@ export default function ChatBox({
         setBookmarkLoadingMore(true);
       }
       
-      const res = await fetch(`/api/getUserResponses?userId=${userId}&page=${page}&limit=20`);
+      const res = await fetch(`/api/getUserResponses?page=${page}&limit=20`);
       if (!res.ok) {
         throw new Error(`HTTP error! status: ${res.status}`);
       }
@@ -832,7 +832,6 @@ export default function ChatBox({
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          userId: session.userId,
           responseId,
           isPaused,
         }),
@@ -935,7 +934,7 @@ export default function ChatBox({
     
     try {
       setIsLoading(true);
-      const res = await fetch(`/api/getDailySummary?userId=${session.userId}&forceRefresh=${forceRefresh}`);
+      const res = await fetch(`/api/getDailySummary?forceRefresh=${forceRefresh}`);
       
       if (!res.ok) {
         throw new Error('Failed to generate summary');
@@ -1440,7 +1439,7 @@ export default function ChatBox({
     
     try {
       // Fetch decks to find the daily summary deck ID
-      const response = await fetch(`/api/getBookmarks?userId=${session.userId}`);
+      const response = await fetch('/api/getBookmarks');
       if (!response.ok) {
         throw new Error('Failed to fetch decks');
       }

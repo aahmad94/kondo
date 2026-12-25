@@ -96,7 +96,7 @@ export default function DecksModal({
   const fetchDecks = async (userId: string) => {
     try {
       setIsLoading(true);
-      const response = await fetch(`/api/getBookmarks?userId=${userId}`);
+      const response = await fetch('/api/getBookmarks');
       if (!response.ok) {
         throw new Error('Failed to fetch decks');
       }
@@ -136,7 +136,6 @@ export default function DecksModal({
         body: JSON.stringify({
           bookmarkId: deckId,
           gptResponseContent: response,
-          userId: session.userId,
           cachedAudio,
           desktopBreakdownContent,
           mobileBreakdownContent,

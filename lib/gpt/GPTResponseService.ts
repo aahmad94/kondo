@@ -4,13 +4,11 @@ import { getUserLanguageId } from '../user/languageService';
 import { updateStreakOnActivity, type StreakData } from '../user/streakService';
 import { gateDailyResponseFeature } from '../stripe/subscriptionService';
 import { getElevenLabsSpeed, getElevenLabsVoiceId } from '../utils/ttsConfig';
-import { DEFAULT_LLM_MODEL } from './aiConfig';
+import { completeChat } from './completeChat';
 import fs from 'fs';
 import path from 'path';
 
 type ValidRank = 1 | 2 | 3;
-
-const appUrl = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000';
 
 /**
  * Creates a new GPT response with user's preferred language
@@ -319,7 +317,7 @@ export async function convertTextToSpeech(text: string, language: string, respon
 
   // Quota gate: counts at most once per (userId, responseId) per UTC day.
   // Throws QuotaExceededError up front if the user is maxed out today.
-  // For unauthenticated callers the gate is a no-op.
+  // Missing userId fails closed in the gate.
   const { commit: commitQuota } = await gateDailyResponseFeature('tts', userId, responseId);
 
   try {
@@ -443,7 +441,7 @@ export async function getBreakdown(text: string, language: string, responseId?: 
 
   // Quota gate: counts at most once per (userId, responseId) per UTC day.
   // Throws QuotaExceededError up front if the user is maxed out today.
-  // For unauthenticated callers the gate is a no-op.
+  // Missing userId fails closed in the gate.
   const { commit: commitQuota } = await gateDailyResponseFeature('breakdown', userId, responseId);
 
   try {
@@ -516,24 +514,14 @@ export async function getBreakdown(text: string, language: string, responseId?: 
     const breakdownSystemPrompt = fs.readFileSync(breakdownPromptPath, 'utf8');
 
     // Generate new breakdown using dedicated breakdown prompt
-    const response = await fetch(`${appUrl}/api/openai`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ 
-        prompt: combinedContent,
-        systemPrompt: breakdownSystemPrompt,
-        model: DEFAULT_LLM_MODEL
-      }),
-    });
+    const breakdown = await completeChat([
+      { role: 'system', content: breakdownSystemPrompt },
+      { role: 'user', content: combinedContent },
+    ]);
 
-    if (!response.ok) {
+    if (!breakdown) {
       throw new Error('Failed to generate breakdown');
     }
-
-    const data = await response.json();
-    const breakdown = data.result;
 
     // Only save to database if we have a responseId and the response exists
     if (responseId) {

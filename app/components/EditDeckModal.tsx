@@ -48,7 +48,6 @@ export default function EditDeckModal({
       const updatedDeck = await BookmarkClientService.editBookmark({
         id: deck.id,
         title: deckTitle.trim(),
-        userId: session.userId,
       });
 
       onDeckUpdated(updatedDeck);

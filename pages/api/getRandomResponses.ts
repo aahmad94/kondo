@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { prisma } from '@/lib';
+import { requirePagesSessionUser } from '@/lib/user/session';
 
 export default async function handler(
   req: NextApiRequest,
@@ -9,11 +10,8 @@ export default async function handler(
     return res.status(405).json({ message: 'Method not allowed' });
   }
 
-  const { userId } = req.query;
-
-  if (!userId || typeof userId !== 'string') {
-    return res.status(400).json({ message: 'User ID is required' });
-  }
+  const userId = await requirePagesSessionUser(req, res);
+  if (!userId) return;
 
   try {
     const randomResponses = await prisma.gPTResponse.findMany({
@@ -42,4 +40,4 @@ export default async function handler(
     console.error('Error fetching random responses:', error);
     return res.status(500).json({ message: 'Error fetching random responses' });
   }
-} 
+}

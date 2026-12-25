@@ -1,32 +1,32 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { checkBookmarkExists, prisma } from '@/lib';
+import { assertOwnedBookmark, requirePagesSessionUser } from '@/lib/user/session';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method === 'PUT') {
-    const { id, title, userId } = req.body as {
+    const userId = await requirePagesSessionUser(req, res);
+    if (!userId) return;
+
+    const { id, title } = req.body as {
       id: string;
       title: string;
-      userId: string;
     };
 
     try {
-      // First verify that the bookmark exists and belongs to the user
-      const existingBookmark = await prisma.bookmark.findUnique({
-        where: { id },
-        select: { userId: true, languageId: true }
-      });
-
-      if (!existingBookmark) {
-        return res.status(404).json({ error: 'Bookmark not found' });
+      if (!id) {
+        return res.status(400).json({ error: 'Bookmark ID is required' });
       }
 
-      if (existingBookmark.userId !== userId) {
-        return res.status(403).json({ error: 'Unauthorized' });
+      const owned = await assertOwnedBookmark(userId, id);
+      if (!owned.ok) {
+        return res.status(owned.status).json({ error: owned.error });
       }
+
+      const existingBookmark = owned.bookmark;
 
       // Check if a bookmark with the new title already exists for this user and language
       const titleExists = await checkBookmarkExists(userId, title, existingBookmark.languageId);
-      
+
       if (titleExists) {
         return res.status(400).json({ error: 'A bookmark with this title already exists' });
       }
@@ -48,4 +48,4 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   } else {
     res.status(405).json({ message: 'Method not allowed' });
   }
-} 
+}

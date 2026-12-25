@@ -1,7 +1,6 @@
 import { NextApiRequest, NextApiResponse } from 'next';
-import { getServerSession } from 'next-auth/next';
-import { authOptions } from './auth/[...nextauth]';
 import { updatePhoneticEnabled } from '@/lib';
+import { assertOwnedGptResponse, requirePagesSessionUser } from '@/lib/user/session';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
@@ -9,11 +8,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   try {
-    const session = await getServerSession(req, res, authOptions);
-    
-    if (!session?.userId) {
-      return res.status(401).json({ error: 'Unauthorized' });
-    }
+    const userId = await requirePagesSessionUser(req, res);
+    if (!userId) return;
 
     const { responseId, isPhoneticEnabled } = req.body;
 
@@ -25,11 +21,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(400).json({ error: 'isPhoneticEnabled must be a boolean' });
     }
 
+    if (!String(responseId).includes('temp')) {
+      const owned = await assertOwnedGptResponse(userId, responseId);
+      if (!owned.ok) {
+        return res.status(owned.status).json({ error: owned.error });
+      }
+    }
+
     const updatedResponse = await updatePhoneticEnabled(responseId, isPhoneticEnabled);
-    
+
     res.status(200).json(updatedResponse);
   } catch (error) {
     console.error('Error updating phonetic enabled state:', error);
     res.status(500).json({ error: 'Failed to update phonetic enabled state' });
   }
-} 
+}

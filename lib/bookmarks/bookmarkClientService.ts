@@ -8,18 +8,18 @@ interface BookmarkData {
 
 interface CreateBookmarkRequest {
   title: string;
-  userId: string;
+  userId?: string;
 }
 
 interface EditBookmarkRequest {
   id: string;
   title: string;
-  userId: string;
+  userId?: string;
 }
 
 interface DeleteBookmarkRequest {
   id: string;
-  userId: string;
+  userId?: string;
 }
 
 export class BookmarkClientService {
@@ -32,7 +32,7 @@ export class BookmarkClientService {
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(data),
+      body: JSON.stringify({ title: data.title }),
     });
 
     if (!response.ok) {
@@ -52,7 +52,7 @@ export class BookmarkClientService {
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(data),
+      body: JSON.stringify({ id: data.id, title: data.title }),
     });
 
     if (!response.ok) {
@@ -72,7 +72,7 @@ export class BookmarkClientService {
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(data),
+      body: JSON.stringify({ bookmarkId: data.id }),
     });
 
     if (!response.ok) {
@@ -84,8 +84,8 @@ export class BookmarkClientService {
   /**
    * Gets all bookmarks for a user
    */
-  static async getBookmarks(userId: string): Promise<BookmarkData[]> {
-    const response = await fetch(`/api/getBookmarks?userId=${userId}`);
+  static async getBookmarks(_userId?: string): Promise<BookmarkData[]> {
+    const response = await fetch('/api/getBookmarks');
     
     if (!response.ok) {
       const error = await response.json();

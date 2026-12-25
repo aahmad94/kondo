@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/pages/api/auth/[...nextauth]';
+import { requireSessionUser } from '@/lib/user/session';
 import {
   gateDailyResponseFeature,
   isQuotaExceededError,
@@ -25,8 +24,10 @@ import {
  */
 export async function POST(request: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    const userId = (session as any)?.userId || (session?.user as any)?.id;
+    const userId = await requireSessionUser();
+    if (!userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
 
     const { feature, responseId } = await request.json();
 

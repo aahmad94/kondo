@@ -1,13 +1,11 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { getBookmarks } from '@/lib';
+import { requirePagesSessionUser } from '@/lib/user/session';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method === 'GET') {
-    const { userId } = req.query;
-
-    if (!userId || typeof userId !== 'string') {
-      return res.status(400).json({ error: 'Invalid userId' });
-    }
+    const userId = await requirePagesSessionUser(req, res);
+    if (!userId) return;
 
     try {
       const bookmarks = await getBookmarks(userId);

@@ -1,11 +1,14 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { checkBookmarkExists, createBookmark, getUserLanguageId } from '@/lib';
+import { requirePagesSessionUser } from '@/lib/user/session';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method === 'POST') {
-    const { title, userId } = req.body as {
+    const userId = await requirePagesSessionUser(req, res);
+    if (!userId) return;
+
+    const { title } = req.body as {
       title: string;
-      userId: string;
     };
 
     try {
@@ -14,7 +17,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
       // Check if bookmark already exists for this language
       const exists = await checkBookmarkExists(userId, title, languageId);
-      
+
       if (exists) {
         return res.status(400).json({ error: 'A bookmark with this title already exists' });
       }
