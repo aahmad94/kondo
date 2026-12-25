@@ -10,14 +10,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const userId = await requirePagesSessionUser(req, res);
   if (!userId) return;
 
-  const { forceRefresh, allLanguages } = req.query;
-
   try {
-    const data = await generateUserSummary(
-      userId,
-      forceRefresh === 'true',
-      allLanguages === 'true'
-    );
+    // Public callers cannot force a rebuild or fan out across languages.
+    // generateUserSummary returns today's summary when it exists, and builds
+    // at most once per UTC day when today's summary is missing or stale.
+    const data = await generateUserSummary(userId, false, false);
 
     const { allResponses: responses, createdAt } = data;
 

@@ -377,7 +377,7 @@ export default function ChatBox({
         if (dailySummaryCache) {
           setBookmarkResponses(dailySummaryCache);
         } else {
-          handleGenerateSummary(false);
+          handleGenerateSummary();
         }
       } else {
         fetchBookmarkResponses(session.userId, selectedDeck.id, 1, false);
@@ -929,12 +929,14 @@ export default function ChatBox({
     }
   };
 
-  const handleGenerateSummary = async (forceRefresh: boolean = false) => {
+  const handleGenerateSummary = async () => {
     if (!session?.userId) return;
     
     try {
       setIsLoading(true);
-      const res = await fetch(`/api/getDailySummary?forceRefresh=${forceRefresh}`);
+      // The API ignores forceRefresh. It returns today's summary, and builds
+      // one only when today's summary is missing.
+      const res = await fetch('/api/getDailySummary');
       
       if (!res.ok) {
         throw new Error('Failed to generate summary');
@@ -1513,7 +1515,7 @@ export default function ChatBox({
     <div className="bg-background h-full flex flex-col w-full">
       {/* ChatBox Menu Bar - Show for all cases */}
       <ChatBoxMenuBar
-        onNewReport={handleGenerateSummary.bind(null, true)}
+        onNewReport={handleGenerateSummary}
         onFlashcardMode={handleFlashcardMode}
         flashcardCount={getFlashcardResponses().length}
         selectedLanguage={selectedLanguage}
