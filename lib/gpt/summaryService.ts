@@ -163,9 +163,105 @@ export async function getUserSummary(userId: string, languageCode?: string) {
   }
 }
 
+/** Midnight UTC of the current day — one Dojo summary period. */
+function getStartOfUtcDay(date: Date = new Date()): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+const summaryResponseSelect = {
+  id: true,
+  content: true,
+  createdAt: true,
+  rank: true,
+  isPaused: true,
+  furigana: true,
+  isFuriganaEnabled: true,
+  isPhoneticEnabled: true,
+  isKanaEnabled: true,
+  breakdown: true,
+  mobileBreakdown: true,
+  source: true,
+  communityResponseId: true,
+  note: true,
+  communityResponse: {
+    select: {
+      id: true,
+      isActive: true,
+      creatorAlias: true
+    }
+  },
+  bookmarks: {
+    select: {
+      id: true,
+      title: true
+    }
+  }
+} as const;
+
+async function transformSummaryResponses(responses: Array<{
+  id: string;
+  content: string;
+  createdAt: Date;
+  rank: number | null;
+  isPaused: boolean;
+  furigana: string | null;
+  isFuriganaEnabled: boolean;
+  isPhoneticEnabled: boolean;
+  isKanaEnabled: boolean;
+  breakdown: string | null;
+  mobileBreakdown: string | null;
+  source: string;
+  communityResponseId: string | null;
+  note: string | null;
+  communityResponse: { id: string; isActive: boolean; creatorAlias: string } | null;
+  bookmarks: { id: string; title: string }[];
+}>) {
+  const responseIds = responses.map(r => r.id);
+  const sharedResponseIds = await getSharedResponseIds(responseIds);
+
+  return responses.map(response => {
+    const { bookmarks, ...rest } = response;
+    const isSharedToCommunity = calculateIsSharedToCommunity(response, sharedResponseIds);
+
+    return {
+      ...rest,
+      decks: bookmarks.reduce((acc, bookmark) => {
+        acc[bookmark.id] = bookmark.title;
+        return acc;
+      }, {} as Record<string, string>),
+      isSharedToCommunity
+    };
+  });
+}
+
+async function loadCurrentPeriodSummary(userId: string, languageId: string, periodStart: Date) {
+  const latestSummary = await prisma.dailySummary.findFirst({
+    where: { userId, languageId, createdAt: { gte: periodStart } },
+    select: {
+      id: true,
+      createdAt: true,
+      responses: {
+        where: { languageId },
+        select: summaryResponseSelect
+      }
+    },
+    orderBy: { createdAt: 'desc' }
+  });
+
+  if (!latestSummary || latestSummary.responses.length === 0) {
+    return null;
+  }
+
+  return {
+    createdAt: latestSummary.createdAt,
+    responses: await transformSummaryResponses(latestSummary.responses)
+  };
+}
+
 export async function generateUserSummary(userId: string, forceRefresh: boolean = false, allLanguages: boolean = false) {
   try {
     // console.log(`[generateUserSummary] Start for user ${userId}, forceRefresh=${forceRefresh}, allLanguages=${allLanguages}`);
+    const periodStart = getStartOfUtcDay();
     let languageIds: string[] = [];
     
     if (allLanguages) {
@@ -223,70 +319,10 @@ export async function generateUserSummary(userId: string, forceRefresh: boolean 
       try {
         // console.log(`[generateUserSummary] Processing language ${languageId} for user ${userId}`);
         if (!forceRefresh) {
-          // console.log(`[generateUserSummary] Checking for existing summary for user ${userId}, language ${languageId}`);
-          const latestSummary = await prisma.dailySummary.findFirst({
-            where: { userId, languageId },
-            select: {
-              id: true,
-              createdAt: true,
-              responses: { 
-                where: { languageId }, 
-                select: { 
-                  id: true, 
-                  content: true, 
-                  createdAt: true, 
-                  rank: true, 
-                  isPaused: true,
-                  furigana: true,
-                  isFuriganaEnabled: true,
-                  isPhoneticEnabled: true,
-                  isKanaEnabled: true,
-                  breakdown: true,
-                  mobileBreakdown: true,
-                  source: true,
-                  communityResponseId: true,
-                  note: true,
-                  communityResponse: {
-                    select: {
-                      id: true,
-                      isActive: true,
-                      creatorAlias: true
-                    }
-                  },
-                  bookmarks: { 
-                    select: { 
-                      id: true, 
-                      title: true 
-                    } 
-                  } 
-                } 
-              }
-            },
-            orderBy: { createdAt: 'desc' }
-          });
-          // when not forceRefresh, also set createdAt to the createdAt of the latestSummary
-          createdAt = latestSummary?.createdAt || null;
-          if (latestSummary && latestSummary.responses.length > 0) {
-            // console.log(`[generateUserSummary] Found existing summary for user ${userId}, language ${languageId}`);
-            
-            // Get sharing status for all responses in this batch
-            const responseIds = latestSummary.responses.map(r => r.id);
-            const sharedResponseIds = await getSharedResponseIds(responseIds);
-            
-            const transformedResponses = latestSummary.responses.map(response => {
-              const { bookmarks, ...rest } = response;
-              const isSharedToCommunity = calculateIsSharedToCommunity(response, sharedResponseIds);
-              
-              return {
-                ...rest,
-                decks: bookmarks.reduce((acc, bookmark) => {
-                  acc[bookmark.id] = bookmark.title;
-                  return acc;
-                }, {} as Record<string, string>),
-                isSharedToCommunity
-              };
-            });
-            allResponses.push(...transformedResponses);
+          const currentSummary = await loadCurrentPeriodSummary(userId, languageId, periodStart);
+          if (currentSummary) {
+            createdAt = currentSummary.createdAt;
+            allResponses.push(...currentSummary.responses);
             continue;
           }
         }
@@ -297,6 +333,16 @@ export async function generateUserSummary(userId: string, forceRefresh: boolean 
         if (!dailySummaryBookmark) {
           // console.log(`[generateUserSummary] No daily summary bookmark for user ${userId}, language ${languageId}`);
           continue;
+        }
+        // Recheck before the expensive rank queries in case another request
+        // already built today's summary.
+        if (!forceRefresh) {
+          const currentSummary = await loadCurrentPeriodSummary(userId, languageId, periodStart);
+          if (currentSummary) {
+            createdAt = currentSummary.createdAt;
+            allResponses.push(...currentSummary.responses);
+            continue;
+          }
         }
         const bookmarkFilter = {
           userId,
@@ -349,6 +395,16 @@ export async function generateUserSummary(userId: string, forceRefresh: boolean 
         const languageResponses = [...rank1Responses, ...rank2Responses, ...rank3Responses];
         // console.log(`[generateUserSummary] Total responses to save for user ${userId}, language ${languageId}: ${languageResponses.length}`);
         if (languageResponses.length > 0) {
+          // Concurrent first-loads of a missing/stale summary should not each
+          // create a new DailySummary for the same UTC day.
+          if (!forceRefresh) {
+            const racedSummary = await loadCurrentPeriodSummary(userId, languageId, periodStart);
+            if (racedSummary) {
+              createdAt = racedSummary.createdAt;
+              allResponses.push(...racedSummary.responses);
+              continue;
+            }
+          }
           const savedSummary = await prisma.dailySummary.create({
             data: {
               user: { connect: { id: userId } },

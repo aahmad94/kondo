@@ -252,7 +252,7 @@ export default function ChatBoxMenuBar({
                   className="flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-1.5 text-sm bg-card hover:bg-primary text-card-foreground hover:text-primary-foreground rounded-sm transition-colors duration-200 whitespace-nowrap"
                 >
                   <PlusIcon className="h-4 w-4 flex-shrink-0" />
-                  <span>generate new report</span>
+                  <span>refresh report</span>
                 </button>
               )}
 
@@ -381,8 +381,8 @@ export default function ChatBoxMenuBar({
         isOpen={showNewReportConfirmation}
         onClose={handleNewReportCancel}
         onConfirm={handleNewReportConfirm}
-        title="Create New Report"
-        message="Are you sure you would like to create a new dojo report?"
+        title="Refresh Report"
+        message="Reload today's dojo report? A new set of cards is generated overnight."
         confirmText="Yes"
         cancelText="Cancel"
         confirmButtonColor="blue"
