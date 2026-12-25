@@ -1515,7 +1515,6 @@ export default function ChatBox({
     <div className="bg-background h-full flex flex-col w-full">
       {/* ChatBox Menu Bar - Show for all cases */}
       <ChatBoxMenuBar
-        onNewReport={handleGenerateSummary}
         onFlashcardMode={handleFlashcardMode}
         flashcardCount={getFlashcardResponses().length}
         selectedLanguage={selectedLanguage}

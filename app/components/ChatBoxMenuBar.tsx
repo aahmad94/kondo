@@ -1,15 +1,13 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { WrenchIcon, PlusIcon, RectangleStackIcon, Bars3CenterLeftIcon, ChartBarIcon, EnvelopeIcon, ArrowDownTrayIcon, AcademicCapIcon, BuildingLibraryIcon, TableCellsIcon } from '@heroicons/react/24/solid';
+import { WrenchIcon, RectangleStackIcon, Bars3CenterLeftIcon, ChartBarIcon, EnvelopeIcon, ArrowDownTrayIcon, AcademicCapIcon, BuildingLibraryIcon, TableCellsIcon } from '@heroicons/react/24/solid';
 import { useIsMobile } from '../hooks/useIsMobile';
 import ContentModal from './ui/ContentModal';
-import ConfirmationModal from './ui/ConfirmationModal';
 import { DojoTipsList, StatsContent, AdditionalCommands, CommunityInstructions, CreateInstructions } from './ui/ContentModalItems';
 import EmailSubscriptionModal from './EmailSubscriptionModal';
 
 interface ChatBoxMenuBarProps {
-  onNewReport: () => void;
   onFlashcardMode: () => void;
   flashcardCount: number;
   selectedLanguage: string;
@@ -26,7 +24,6 @@ interface ChatBoxMenuBarProps {
 
 export default function ChatBoxMenuBar({ 
   onCreateNewContent,
-  onNewReport, 
   onFlashcardMode, 
   flashcardCount,
   selectedLanguage,
@@ -44,9 +41,6 @@ export default function ChatBoxMenuBar({
   
   // Content modal state - managed within ChatBoxMenuBar
   const [contentModalType, setContentModalType] = useState<'tips' | 'stats' | 'commands' | 'community' | 'create' | null>(null);
-  
-  // New report confirmation modal state
-  const [showNewReportConfirmation, setShowNewReportConfirmation] = useState(false);
   
   // Email subscription modal state
   const [showEmailModal, setShowEmailModal] = useState(false);
@@ -67,20 +61,6 @@ export default function ChatBoxMenuBar({
 
   const closeContentModal = () => {
     setContentModalType(null);
-  };
-  
-  // Handle new report confirmation
-  const handleNewReportClick = () => {
-    setShowNewReportConfirmation(true);
-  };
-  
-  const handleNewReportConfirm = () => {
-    setShowNewReportConfirmation(false);
-    onNewReport();
-  };
-  
-  const handleNewReportCancel = () => {
-    setShowNewReportConfirmation(false);
   };
   
   // Handle email modal
@@ -157,7 +137,6 @@ export default function ChatBoxMenuBar({
   const showDojoTips = isDojo;
   const showCommunityInstructions = isCommunity;
   const showCreateInstructions = isRoot; // Show instructions when in create view (root)
-  const showNewReport = isDojo;
   const showEmailSubscription = isDojo; // Only show email button in Dojo
   const showStats = true; // Show stats in all modes
   const showImportEntireBookmark = isCommunityWithSelectedBookmark && onImportEntireBookmark;
@@ -242,17 +221,6 @@ export default function ChatBoxMenuBar({
                 >
                   <AcademicCapIcon className="h-4 w-4 flex-shrink-0 text-phrase-text" />
                   <span>dojo</span>
-                </button>
-              )}
-
-              {/* Generate New Report Button - Fourth (dojo only) */}
-                            {showNewReport && (
-                <button
-                  onClick={handleNewReportClick}
-                  className="flex items-center gap-1 sm:gap-2 px-2 sm:px-3 py-1.5 text-sm bg-card hover:bg-primary text-card-foreground hover:text-primary-foreground rounded-sm transition-colors duration-200 whitespace-nowrap"
-                >
-                  <PlusIcon className="h-4 w-4 flex-shrink-0" />
-                  <span>refresh report</span>
                 </button>
               )}
 
@@ -374,18 +342,6 @@ export default function ChatBoxMenuBar({
             selectedLanguage={selectedLanguage}
           />
         }
-      />
-      
-      {/* New Report Confirmation Modal */}
-      <ConfirmationModal
-        isOpen={showNewReportConfirmation}
-        onClose={handleNewReportCancel}
-        onConfirm={handleNewReportConfirm}
-        title="Refresh Report"
-        message="Reload today's dojo report? A new set of cards is generated overnight."
-        confirmText="Yes"
-        cancelText="Cancel"
-        confirmButtonColor="blue"
       />
 
       {/* Email Subscription Modal */}
