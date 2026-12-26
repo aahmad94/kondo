@@ -1,17 +1,17 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '../../../pages/api/auth/[...nextauth]';
+import { requireSessionUser } from '@/lib/user/session';
+import { enforceAppRateLimit } from '@/lib/rateLimitHttp';
 import { fuzzySearchResponses } from '@/lib/database';
 
 export async function GET(request: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    console.log('Session in search API:', session);
-
-    if (!session?.userId) {
-      console.log('No user ID in session:', session);
+    const userId = await requireSessionUser();
+    if (!userId) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+
+    const limited = await enforceAppRateLimit(request, 'search', userId);
+    if (limited) return limited;
 
     const { searchParams } = new URL(request.url);
     const query = searchParams.get('query');
@@ -21,10 +21,10 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Missing required parameters' }, { status: 400 });
     }
 
-    const results = await fuzzySearchResponses(query, session.userId, languageCode);
+    const results = await fuzzySearchResponses(query, userId, languageCode);
     return NextResponse.json(results);
   } catch (error) {
     console.error('Error in search API:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
-} 
+}
