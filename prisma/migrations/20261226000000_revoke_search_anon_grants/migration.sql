@@ -6,20 +6,20 @@
 DO $$
 DECLARE
   role_name text;
-  table_name text;
+  tbl text;
 BEGIN
   FOREACH role_name IN ARRAY ARRAY['anon', 'authenticated']
   LOOP
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
-      FOREACH table_name IN ARRAY ARRAY['GPTResponse', 'Bookmark', '_BookmarksToResponses', 'Language']
+      FOREACH tbl IN ARRAY ARRAY['GPTResponse', 'Bookmark', '_BookmarksToResponses', 'Language']
       LOOP
         IF EXISTS (
           SELECT 1
           FROM information_schema.tables
           WHERE table_schema = 'public'
-            AND table_name = table_name
+            AND table_name = tbl
         ) THEN
-          EXECUTE format('REVOKE SELECT ON TABLE public.%I FROM %I', table_name, role_name);
+          EXECUTE format('REVOKE SELECT ON TABLE public.%I FROM %I', tbl, role_name);
         END IF;
       END LOOP;
     END IF;
