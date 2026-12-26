@@ -57,7 +57,6 @@ export function useDojoVisitTracking(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          userId,
           timezone: userTimezone
         })
       })

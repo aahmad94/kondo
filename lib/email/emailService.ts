@@ -3,6 +3,9 @@ import { prisma } from '@/lib/database';
 import { generateUserSummary, getUserSummary } from '@/lib/gpt';
 import { generateWelcomeEmailHTML, generateWelcomeEmailText } from './welcomeTemplate';
 import { generateDailyDigestHTML, generateDailyDigestText } from './dailyDigestTemplate';
+import { generateUnsubscribeToken, validateUnsubscribeToken } from './unsubscribeToken';
+
+export { generateUnsubscribeToken, validateUnsubscribeToken };
 
 // Lazy initialization of Resend client (server-side only)
 let resendClient: Resend | null = null;
@@ -616,43 +619,6 @@ export async function checkUserHasDailyContent(userId: string): Promise<boolean>
   } catch (error) {
     console.error('Error checking daily content:', error);
     return false;
-  }
-}
-
-/**
- * Generate unsubscribe token with optional language info
- */
-export async function generateUnsubscribeToken(userId: string, languageCode?: string): Promise<string> {
-  // Token format: userId:languageCode:timestamp or userId:all:timestamp
-  const lang = languageCode || 'all';
-  const token = Buffer.from(`${userId}:${lang}:${Date.now()}`).toString('base64');
-  return token;
-}
-
-/**
- * Validate unsubscribe token and return userId and languageCode
- */
-export async function validateUnsubscribeToken(token: string): Promise<{ userId: string; languageCode: string } | null> {
-  try {
-    const decoded = Buffer.from(token, 'base64').toString('utf-8');
-    const [userId, languageCode, timestamp] = decoded.split(':');
-    
-    if (!userId || !languageCode || !timestamp) {
-      return null;
-    }
-    
-    // Token expires after 30 days
-    const tokenAge = Date.now() - parseInt(timestamp);
-    const thirtyDaysInMs = 30 * 24 * 60 * 60 * 1000;
-    
-    if (tokenAge > thirtyDaysInMs) {
-      return null;
-    }
-    
-    return { userId, languageCode };
-  } catch (error) {
-    console.error('Error validating unsubscribe token:', error);
-    return null;
   }
 }
 
