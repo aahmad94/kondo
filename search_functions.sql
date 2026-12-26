@@ -95,15 +95,10 @@ BEGIN
 END;
 $$;
 
--- Grant permissions
-GRANT USAGE ON SCHEMA public TO anon;
-GRANT EXECUTE ON FUNCTION public.fuzzy_search_responses(search_query text, user_id text, language_code text) TO anon;
-GRANT EXECUTE ON FUNCTION public.ilike_search_responses(search_query text, user_id text, language_code text) TO anon;
-GRANT SELECT ON TABLE "GPTResponse" TO anon;
-GRANT SELECT ON TABLE "Bookmark" TO anon;
-GRANT SELECT ON TABLE "_BookmarksToResponses" TO anon;
-GRANT SELECT ON TABLE "Language" TO anon;
+-- Search now runs server-side through Prisma as the app database role.
+-- Do not grant anon/authenticated SELECT on these tables or EXECUTE on
+-- these functions. Apply prisma/migrations/20261226000000_revoke_search_anon_grants
+-- to remove grants left by earlier versions of this file.
 
--- Change function ownership if needed
 ALTER FUNCTION public.fuzzy_search_responses(search_query text, user_id text, language_code text) OWNER TO postgres;
 ALTER FUNCTION public.ilike_search_responses(search_query text, user_id text, language_code text) OWNER TO postgres; 

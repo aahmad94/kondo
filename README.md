@@ -68,7 +68,6 @@ A language learning platform and to generate and organize AI-powered language le
    - `XAI_API_KEY`: [Get from xAI](https://console.x.ai/) — study responses, breakdowns, and furigana
 
    **Optional Variables:**
-   - `NEXT_PUBLIC_SUPABASE_URL` & `NEXT_PUBLIC_SUPABASE_ANON_KEY`: For enhanced search
    - `ELEVENLABS_API_KEY`: For text-to-speech functionality
    - `XAI_VOICE_API_KEY`: [Get from xAI](https://console.x.ai/) — for real-time voice chat with AI
    - `NEXT_PUBLIC_AMPLITUDE_API_KEY`: For analytics
