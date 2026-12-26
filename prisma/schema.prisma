@@ -365,3 +365,19 @@ model Donation {
   @@index([userId])
   @@index([createdAt])
 }
+
+// Shared fixed-window counters for API rate limits. Keyed by session user id
+// when signed in, otherwise by client IP. Works across Vercel instances
+// because the increment is an atomic Postgres upsert.
+model RateLimitBucket {
+  id          String   @id
+  key         String
+  routeGroup  String
+  windowStart DateTime
+  count       Int      @default(0)
+  expiresAt   DateTime
+  updatedAt   DateTime @updatedAt
+
+  @@unique([key, routeGroup, windowStart])
+  @@index([expiresAt])
+}

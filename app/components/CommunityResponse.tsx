@@ -362,7 +362,10 @@ export default function CommunityResponse(props: ResponseProps) {
         }),
       });
 
-      if (!response.ok) throw new Error('Failed to generate breakdown');
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.message || error.error || 'Failed to generate breakdown');
+      }
 
       const result = await response.json();
       

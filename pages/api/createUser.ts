@@ -1,8 +1,11 @@
 import { NextApiRequest, NextApiResponse } from 'next';
 import { prisma } from '@/lib';
+import { enforcePagesRateLimit } from '@/lib/rateLimitHttp';
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method === 'POST') {
+    if (!(await enforcePagesRateLimit(req, res, 'signup', null))) return;
+
     const { email } = req.body as {
       email: string;
     };

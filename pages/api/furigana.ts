@@ -4,6 +4,7 @@ import { getCommunityFurigana } from '@/lib/community';
 import { generateFuriganaMarkup } from '@/lib/utils/furiganaGenerate';
 import { normalizeFuriganaArray, normalizeFuriganaHtml } from '@/lib/utils/furiganaHtml';
 import { requirePagesSessionUser, resolveStudyResource } from '@/lib/user/session';
+import { enforcePagesRateLimit } from '@/lib/rateLimitHttp';
 
 /**
  * Helper function to generate furigana for multiple expression blocks in a clarification
@@ -97,6 +98,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   try {
+    if (!(await enforcePagesRateLimit(req, res, 'furigana'))) return;
+
     const userId = await requirePagesSessionUser(req, res);
     if (!userId) return;
 

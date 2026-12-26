@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getBreakdown } from '@/lib';
 import { getCommunityBreakdown } from '@/lib/community';
 import { requireSessionUser, resolveStudyResource } from '@/lib/user/session';
+import { enforceAppRateLimit } from '@/lib/rateLimitHttp';
 import {
   isQuotaExceededError,
   quotaExceededResponse,
@@ -14,6 +15,9 @@ import {
 // opened or the API is hit.
 export async function POST(request: Request) {
   try {
+    const limited = await enforceAppRateLimit(request, 'breakdown');
+    if (limited) return limited;
+
     const userId = await requireSessionUser();
     if (!userId) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

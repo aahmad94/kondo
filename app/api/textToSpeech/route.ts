@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { convertTextToSpeech } from '@/lib';
 import { getCommunityAudio } from '@/lib/community';
 import { requireSessionUser, resolveStudyResource } from '@/lib/user/session';
+import { enforceAppRateLimit } from '@/lib/rateLimitHttp';
 import {
   isQuotaExceededError,
   quotaExceededResponse,
@@ -14,6 +15,9 @@ import {
 // how many times the play button is pressed.
 export async function POST(request: Request) {
   try {
+    const limited = await enforceAppRateLimit(request, 'tts');
+    if (limited) return limited;
+
     const userId = await requireSessionUser();
     if (!userId) {
       return NextResponse.json(
