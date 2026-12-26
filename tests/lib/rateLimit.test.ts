@@ -64,11 +64,11 @@ describe('rate limit helpers', () => {
 
   it('starts a new count when the next window begins', async () => {
     const store = memoryStore();
-    const windowMs = RATE_LIMITS.signup.windowMs;
+    const windowMs = RATE_LIMITS.email.windowMs;
     const firstWindow = 1_700_000_000_000 - (1_700_000_000_000 % windowMs);
 
-    await consumeRateLimit('ip:203.0.113.9', 'signup', store, firstWindow);
-    const next = await consumeRateLimit('ip:203.0.113.9', 'signup', store, firstWindow + windowMs);
+    await consumeRateLimit('ip:203.0.113.9', 'email', store, firstWindow);
+    const next = await consumeRateLimit('ip:203.0.113.9', 'email', store, firstWindow + windowMs);
     expect(next.allowed).toBe(true);
     expect(next.count).toBe(1);
   });

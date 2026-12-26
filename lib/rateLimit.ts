@@ -14,7 +14,6 @@ export const RATE_LIMITS = {
   furigana: { limit: 40, windowMs: 60_000 },
   tts: { limit: 15, windowMs: 60_000 },
   voice: { limit: 8, windowMs: 60_000 },
-  signup: { limit: 5, windowMs: 3_600_000 },
   email: { limit: 5, windowMs: 3_600_000 },
 } as const;
 

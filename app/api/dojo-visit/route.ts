@@ -1,21 +1,21 @@
 import { NextResponse } from 'next/server';
+import { requireSessionUser } from '@/lib/user/session';
 import { updateStreakOnActivity, type StreakData } from '@/lib/user/streakService';
 
 export async function POST(request: Request) {
   try {
-    const { userId, timezone } = await request.json();
-
-    if (!userId || typeof userId !== 'string') {
-      return NextResponse.json(
-        { error: 'User ID is required' },
-        { status: 400 }
-      );
+    const userId = await requireSessionUser();
+    if (!userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    // Update streak if this is the first Dojo visit today
-    const streakData: StreakData = await updateStreakOnActivity(userId, timezone || 'UTC');
+    const body = await request.json().catch(() => ({}));
+    const timezone = typeof body?.timezone === 'string' && body.timezone ? body.timezone : 'UTC';
 
-    return NextResponse.json({ 
+    // Bind the streak update to the session. Ignore any body userId.
+    const streakData: StreakData = await updateStreakOnActivity(userId, timezone);
+
+    return NextResponse.json({
       success: true,
       streakData
     });
@@ -27,4 +27,3 @@ export async function POST(request: Request) {
     );
   }
 }
-
