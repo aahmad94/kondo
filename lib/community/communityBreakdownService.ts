@@ -1,16 +1,15 @@
 import 'server-only';
 import prisma from '../database/prisma';
 import { gateDailyResponseFeature } from '../stripe/subscriptionService';
-import { completeChat } from '../gpt/completeChat';
-import fs from 'fs';
-import path from 'path';
+import { ensureBreakdownPair } from '../gpt/ensureBreakdownPair';
 
 /**
  * Gets or generates breakdown for a community response with caching.
  *
- * Quota: counts at most once per (userId, communityResponseId) per UTC day.
- * Cache hits still record a consumption row so revisiting on a later day
- * counts again. Throws QuotaExceededError if the user is maxed out today.
+ * Quota: counts at most once per (userId, communityResponseId) per UTC day,
+ * and only when a model call actually runs. Cache hits and table-derived
+ * mobile fills do not consume quota. Throws QuotaExceededError if the user
+ * is maxed out today.
  */
 export async function getCommunityBreakdown(
   communityResponseId: string,
@@ -39,17 +38,12 @@ export async function getCommunityBreakdown(
       throw new Error('Community response not found');
     }
 
-    // DB cache hits below: no OpenAI call needed. Each branch still calls
-    // commitQuota() so the access counts toward today's quota — the gate
-    // above already enforced free-user limits and the dedup logic ensures we
-    // count at most once per (user, communityResponseId, day). The
-    // client-side /api/stripe/check-and-record-usage path handles the
-    // parallel case where the client short-circuits this endpoint entirely.
-
-    // If we already have both breakdowns, return them along with the requested one
+    // Both viewports already cached: return the requested one. No model
+    // call, so daily breakdown quota is not consumed here. The client-side
+    // /api/stripe/check-and-record-usage path still records a view when it
+    // short-circuits this endpoint.
     if (existingCommunityResponse.breakdown && existingCommunityResponse.mobileBreakdown) {
       const requestedBreakdown = isMobile ? existingCommunityResponse.mobileBreakdown : existingCommunityResponse.breakdown;
-      await commitQuota();
       return {
         breakdown: requestedBreakdown,
         desktopBreakdown: existingCommunityResponse.breakdown,
@@ -57,46 +51,33 @@ export async function getCommunityBreakdown(
       };
     }
 
-    // Return existing breakdown based on device type if available
-    if (isMobile && existingCommunityResponse.mobileBreakdown) {
-      await commitQuota();
-      return {
-        breakdown: existingCommunityResponse.mobileBreakdown,
-        desktopBreakdown: existingCommunityResponse.breakdown || '',
-        mobileBreakdown: existingCommunityResponse.mobileBreakdown
-      };
-    } else if (!isMobile && existingCommunityResponse.breakdown) {
-      await commitQuota();
-      return {
-        breakdown: existingCommunityResponse.breakdown,
-        desktopBreakdown: existingCommunityResponse.breakdown,
-        mobileBreakdown: existingCommunityResponse.mobileBreakdown || ''
-      };
-    }
-
-    // Generate new breakdown since we don't have it cached
-    const breakdown = await generateCommunityBreakdown(
-      existingCommunityResponse.content,
-      existingCommunityResponse.language.code,
-      isMobile
-    );
-
-    // Update the community response with the new breakdown
-    const updateData = isMobile
-      ? { mobileBreakdown: breakdown }
-      : { breakdown };
+    const combinedContent = communityBreakdownInput(existingCommunityResponse.content);
+    // One desktop model call fills both viewports. Mobile text is derived
+    // from the desktop table; the mobile prompt is only a parse fallback.
+    const pair = await ensureBreakdownPair({
+      combinedContent,
+      languageCode: existingCommunityResponse.language.code,
+      desktop: existingCommunityResponse.breakdown,
+      mobile: existingCommunityResponse.mobileBreakdown,
+    });
 
     await prisma.communityResponse.update({
       where: { id: communityResponseId },
-      data: updateData
+      data: {
+        breakdown: pair.desktop,
+        mobileBreakdown: pair.mobile,
+      }
     });
 
-    await commitQuota();
-    // Return the new breakdown along with any existing ones
+    // Count quota only when a model call actually ran.
+    if (pair.usedLlm) {
+      await commitQuota();
+    }
+
     return {
-      breakdown,
-      desktopBreakdown: isMobile ? (existingCommunityResponse.breakdown || '') : breakdown,
-      mobileBreakdown: isMobile ? breakdown : (existingCommunityResponse.mobileBreakdown || '')
+      breakdown: isMobile ? pair.mobile : pair.desktop,
+      desktopBreakdown: pair.desktop,
+      mobileBreakdown: pair.mobile
     };
   } catch (error) {
     console.error('Error getting community breakdown:', error);
@@ -104,53 +85,17 @@ export async function getCommunityBreakdown(
   }
 }
 
-/**
- * Generates a breakdown for community response content using OpenAI
- */
-async function generateCommunityBreakdown(
-  content: string,
-  languageCode: string,
-  isMobile?: boolean
-): Promise<string> {
-  try {
-    // Extract content between 1/ and 2/ using regex
-    const match = content.match(/1\/\s*([\s\S]*?)\s*2\//);
-    if (!match || !match[1]) {
-      throw new Error('Could not extract content for breakdown');
-    }
-
-    const extractedContent = match[1].trim();
-
-    // Find the last numbered line by finding all numbers and getting the max
-    const numbers = [...content.matchAll(/(\d+)\//g)].map(match => parseInt(match[1]));
-    const lastNumber = Math.max(...numbers);
-
-    // Extract content from the last numbered line (original user input)
-    const lastLineRegex = new RegExp(`${lastNumber}/\\s*([^\\r\\n]*)`);
-    const lastLineMatch = content.match(lastLineRegex);
-    const originalUserInput = lastLineMatch ? lastLineMatch[1].trim() : '';
-
-    // Combine content with original user input
-    const combinedContent = extractedContent + '\n' + originalUserInput;
-
-    // Choose the appropriate prompt based on device type
-    const promptSuffix = isMobile ? 'mobile_breakdown' : 'breakdown';
-    const breakdownPromptPath = path.join(process.cwd(), 'prompts', `${languageCode}_gpt_${promptSuffix}_prompt.txt`);
-    const breakdownSystemPrompt = fs.readFileSync(breakdownPromptPath, 'utf8');
-
-    // Generate new breakdown using dedicated breakdown prompt
-    const breakdown = await completeChat([
-      { role: 'system', content: breakdownSystemPrompt },
-      { role: 'user', content: combinedContent },
-    ]);
-
-    if (!breakdown) {
-      throw new Error('Failed to generate breakdown');
-    }
-
-    return breakdown;
-  } catch (error) {
-    console.error('Error generating community breakdown:', error);
-    throw error;
+function communityBreakdownInput(content: string): string {
+  const match = content.match(/1\/\s*([\s\S]*?)\s*2\//);
+  if (!match || !match[1]) {
+    throw new Error('Could not extract content for breakdown');
   }
+
+  const extractedContent = match[1].trim();
+  const numbers = [...content.matchAll(/(\d+)\//g)].map(match => parseInt(match[1]));
+  const lastNumber = Math.max(...numbers);
+  const lastLineRegex = new RegExp(`${lastNumber}/\\s*([^\\r\\n]*)`);
+  const lastLineMatch = content.match(lastLineRegex);
+  const originalUserInput = lastLineMatch ? lastLineMatch[1].trim() : '';
+  return extractedContent + '\n' + originalUserInput;
 }

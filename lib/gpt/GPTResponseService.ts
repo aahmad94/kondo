@@ -4,9 +4,7 @@ import { getUserLanguageId } from '../user/languageService';
 import { updateStreakOnActivity, type StreakData } from '../user/streakService';
 import { gateDailyResponseFeature } from '../stripe/subscriptionService';
 import { getElevenLabsSpeed, getElevenLabsVoiceId } from '../utils/ttsConfig';
-import { completeChat } from './completeChat';
-import fs from 'fs';
-import path from 'path';
+import { ensureBreakdownPair } from './ensureBreakdownPair';
 
 type ValidRank = 1 | 2 | 3;
 
@@ -465,98 +463,54 @@ export async function getBreakdown(text: string, language: string, responseId?: 
     // Combine content with original user input
     const combinedContent = content + '\n' + originalUserInput;
 
-    // Only check database if we have a responseId
-    if (responseId) {
-      const existingResponse = await prisma.gPTResponse.findUnique({
-        where: { id: responseId },
-        select: { breakdown: true, mobileBreakdown: true }
-      });
-
-      // DB cache hits below: no OpenAI call needed. Each branch still calls
-      // commitQuota() so the access counts toward today's quota — the gate
-      // above already enforced free-user limits and the dedup logic ensures
-      // we count at most once per (user, responseId, day). The client-side
-      // /api/stripe/check-and-record-usage path handles the parallel case
-      // where the client short-circuits this endpoint entirely.
-
-      // If we already have both breakdowns, return them along with the requested one
-      if (existingResponse?.breakdown && existingResponse?.mobileBreakdown) {
-        const requestedBreakdown = isMobile ? existingResponse.mobileBreakdown : existingResponse.breakdown;
-        await commitQuota();
-        return {
-          breakdown: requestedBreakdown,
-          desktopBreakdown: existingResponse.breakdown,
-          mobileBreakdown: existingResponse.mobileBreakdown
-        };
-      }
-
-      // Return existing breakdown based on device type if available
-      if (isMobile && existingResponse?.mobileBreakdown) {
-        await commitQuota();
-        return {
-          breakdown: existingResponse.mobileBreakdown,
-          desktopBreakdown: existingResponse.breakdown || '',
-          mobileBreakdown: existingResponse.mobileBreakdown
-        };
-      } else if (!isMobile && existingResponse?.breakdown) {
-        await commitQuota();
-        return {
-          breakdown: existingResponse.breakdown,
-          desktopBreakdown: existingResponse.breakdown,
-          mobileBreakdown: existingResponse.mobileBreakdown || ''
-        };
-      }
-    }
-
-    // Choose the appropriate prompt based on device type
-    const promptSuffix = isMobile ? 'mobile_breakdown' : 'breakdown';
-    const breakdownPromptPath = path.join(process.cwd(), 'prompts', `${language}_gpt_${promptSuffix}_prompt.txt`);
-    const breakdownSystemPrompt = fs.readFileSync(breakdownPromptPath, 'utf8');
-
-    // Generate new breakdown using dedicated breakdown prompt
-    const breakdown = await completeChat([
-      { role: 'system', content: breakdownSystemPrompt },
-      { role: 'user', content: combinedContent },
-    ]);
-
-    if (!breakdown) {
-      throw new Error('Failed to generate breakdown');
-    }
-
-    // Only save to database if we have a responseId and the response exists
-    if (responseId) {
-      const responseExists = await prisma.gPTResponse.findUnique({
-        where: { id: responseId },
-        select: { breakdown: true, mobileBreakdown: true }
-      });
-
-      if (responseExists) {
-        // Update the appropriate breakdown field based on device type
-        const updateData = isMobile
-          ? { mobileBreakdown: breakdown }
-          : { breakdown };
-
-        await prisma.gPTResponse.update({
+    const existingResponse = responseId
+      ? await prisma.gPTResponse.findUnique({
           where: { id: responseId },
-          data: updateData
-        });
+          select: { breakdown: true, mobileBreakdown: true }
+        })
+      : null;
 
-        await commitQuota();
-        // Return the new breakdown along with any existing ones
-        return {
-          breakdown,
-          desktopBreakdown: isMobile ? (responseExists.breakdown || '') : breakdown,
-          mobileBreakdown: isMobile ? breakdown : (responseExists.mobileBreakdown || '')
-        };
-      }
+    // Both viewports already cached: return the requested one. No model
+    // call, so daily breakdown quota is not consumed here. The client-side
+    // /api/stripe/check-and-record-usage path still records a view when it
+    // short-circuits this endpoint.
+    if (existingResponse?.breakdown && existingResponse?.mobileBreakdown) {
+      const requestedBreakdown = isMobile ? existingResponse.mobileBreakdown : existingResponse.breakdown;
+      return {
+        breakdown: requestedBreakdown,
+        desktopBreakdown: existingResponse.breakdown,
+        mobileBreakdown: existingResponse.mobileBreakdown
+      };
     }
 
-    await commitQuota();
-    // Return just the generated breakdown if no database operations
+    // One desktop model call fills both viewports. Mobile text is derived
+    // from the desktop table; the mobile prompt is only a parse fallback.
+    const pair = await ensureBreakdownPair({
+      combinedContent,
+      languageCode: language,
+      desktop: existingResponse?.breakdown,
+      mobile: existingResponse?.mobileBreakdown,
+    });
+
+    if (responseId && existingResponse) {
+      await prisma.gPTResponse.update({
+        where: { id: responseId },
+        data: {
+          breakdown: pair.desktop,
+          mobileBreakdown: pair.mobile,
+        }
+      });
+    }
+
+    // Count quota only when a model call actually ran.
+    if (pair.usedLlm) {
+      await commitQuota();
+    }
+
     return {
-      breakdown,
-      desktopBreakdown: isMobile ? '' : breakdown,
-      mobileBreakdown: isMobile ? breakdown : ''
+      breakdown: isMobile ? pair.mobile : pair.desktop,
+      desktopBreakdown: pair.desktop,
+      mobileBreakdown: pair.mobile
     };
   } catch (error) {
     console.error('Error generating breakdown:', error);
