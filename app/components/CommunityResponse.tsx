@@ -106,6 +106,8 @@ export default function CommunityResponse(props: ResponseProps) {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [localFuriganaEnabled, setLocalFuriganaEnabled] = useState(isGPTResponseProps(props) ? props.data.isFuriganaEnabled : selectedLanguage === 'ja');
+  const [furiganaRequested, setFuriganaRequested] = useState(false);
+  const wasContentHidden = useRef(hideContent);
   const [localPhoneticEnabled, setLocalPhoneticEnabled] = useState(isGPTResponseProps(props) ? props.data.isPhoneticEnabled : true);
   const [localKanaEnabled, setLocalKanaEnabled] = useState(isGPTResponseProps(props) ? props.data.isKanaEnabled : false);
   const [showFuriganaDropdown, setShowFuriganaDropdown] = useState(false);
@@ -142,7 +144,14 @@ export default function CommunityResponse(props: ResponseProps) {
   const [isVoiceChatOpen, setIsVoiceChatOpen] = useState(false);
   const voiceButtonRef = useRef<HTMLButtonElement>(null);
 
-  // Generate and cache furigana array for clarifications
+  useEffect(() => {
+    if (wasContentHidden.current && !hideContent) {
+      setFuriganaRequested(true);
+    }
+    wasContentHidden.current = hideContent;
+  }, [hideContent]);
+
+  // Generate and cache furigana array for clarifications after toggle/expand/reveal
   useEffect(() => {
     const generateClarificationFurigana = async () => {
       // Only for community clarifications in Japanese
@@ -150,6 +159,9 @@ export default function CommunityResponse(props: ResponseProps) {
       
       // Skip if already cached
       if (clarificationFuriganaArray && clarificationFuriganaArray.length > 0) return;
+
+      // Do not generate on mount.
+      if (!furiganaRequested) return;
       
       // Parse the response to get expression blocks
       const blocks = parseClarificationResponse(data.content);
@@ -179,7 +191,7 @@ export default function CommunityResponse(props: ResponseProps) {
     };
     
     generateClarificationFurigana();
-  }, [props, selectedLanguage, data.content, data.id, clarificationFuriganaArray]);
+  }, [props, selectedLanguage, data.content, data.id, clarificationFuriganaArray, furiganaRequested]);
 
   // Parse response content (shared logic)
   const parseResponse = (response: string) => {
@@ -843,6 +855,9 @@ export default function CommunityResponse(props: ResponseProps) {
                         checked={localFuriganaEnabled}
                         onChange={(e) => {
                           setLocalFuriganaEnabled(e.target.checked);
+                          if (e.target.checked) {
+                            setFuriganaRequested(true);
+                          }
                           if (props.onFuriganaToggle && data.id) {
                             props.onFuriganaToggle(data.id, e.target.checked);
                           }
@@ -862,8 +877,17 @@ export default function CommunityResponse(props: ResponseProps) {
       </div>
 
       {/* Content */}
-      <div className={`whitespace-pre-wrap overflow-x-auto ${selectedDeckTitle === 'flashcard' ? 'w-full flex justify-center items-center' : 'w-[90%]'}`}>
-        <ExpandableContent maxHeight={262.5} className="overflow-x-auto w-full">
+      <div
+        className={`whitespace-pre-wrap overflow-x-auto ${selectedDeckTitle === 'flashcard' ? 'w-full flex justify-center items-center' : 'w-[90%]'}`}
+        onClick={() => setFuriganaRequested(true)}
+      >
+        <ExpandableContent
+          maxHeight={262.5}
+          className="overflow-x-auto w-full"
+          onExpandedChange={(expanded) => {
+            if (expanded) setFuriganaRequested(true);
+          }}
+        >
           {isCommunityResponseProps(props) && props.data.responseType === 'clarification' ? (
             // Special handling for community clarifications: parse into blocks and render each appropriately
             (() => {
@@ -893,6 +917,7 @@ export default function CommunityResponse(props: ResponseProps) {
                           hideContent={hideContent}
                           containerWidth={containerWidth}
                           isFlashcard={selectedDeckTitle === 'flashcard'}
+                          allowFuriganaGeneration={furiganaRequested}
                         />
                       );
                     })()
@@ -927,6 +952,7 @@ export default function CommunityResponse(props: ResponseProps) {
                         hideContent={hideContent}
                         containerWidth={containerWidth}
                         isFlashcard={selectedDeckTitle === 'flashcard'}
+                        allowFuriganaGeneration={furiganaRequested}
                       />
                     ) : (
                       <div className="pr-3 text-primary">

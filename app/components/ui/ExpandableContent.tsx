@@ -20,13 +20,15 @@ interface ExpandableContentProps {
   maxHeight?: number; // in pixels
   className?: string;
   expandedClassName?: string;
+  onExpandedChange?: (expanded: boolean) => void;
 }
 
 export default function ExpandableContent({
   children,
   maxHeight = 200,
   className = '',
-  expandedClassName = ''
+  expandedClassName = '',
+  onExpandedChange
 }: ExpandableContentProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [needsTruncation, setNeedsTruncation] = useState(false);
@@ -40,7 +42,11 @@ export default function ExpandableContent({
   }, [maxHeight, children]);
 
   const toggleExpanded = () => {
-    setIsExpanded(!isExpanded);
+    setIsExpanded((prev) => {
+      const next = !prev;
+      onExpandedChange?.(next);
+      return next;
+    });
   };
 
   return (

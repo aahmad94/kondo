@@ -198,6 +198,8 @@ export default function GPTResponse({
   
   // Furigana toggle state - initialize from props
   const [localFuriganaEnabled, setLocalFuriganaEnabled] = useState(isFuriganaEnabled);
+  const [furiganaRequested, setFuriganaRequested] = useState(false);
+  const wasContentHidden = useRef(hideContent);
   const [showFuriganaDropdown, setShowFuriganaDropdown] = useState(false);
   const furiganaDropdownRef = useRef<HTMLDivElement>(null);
   
@@ -254,14 +256,25 @@ export default function GPTResponse({
     setLocalNote(note || '');
   }, [note]);
 
-  // Generate and cache furigana array for clarifications
+  // Reveal furigana generation after the flashcard answer is shown.
+  useEffect(() => {
+    if (wasContentHidden.current && !hideContent) {
+      setFuriganaRequested(true);
+    }
+    wasContentHidden.current = hideContent;
+  }, [hideContent]);
+
+  // Generate and cache furigana array for clarifications after toggle/expand/reveal
   useEffect(() => {
     const generateClarificationFurigana = async () => {
       // Only for clarifications in Japanese with auto-enabled furigana
       if (responseType !== 'clarification' || selectedLanguage !== 'ja' || !responseId) return;
-      
-      // Skip if already cached
+
+      // Cached arrays already hydrate from the row; skip the network call.
       if (clarificationFuriganaArray && clarificationFuriganaArray.length > 0) return;
+
+      // Do not generate on mount.
+      if (!furiganaRequested) return;
       
       // Skip for temp responses during initial render
       if (responseId.includes('temp')) return;
@@ -294,7 +307,7 @@ export default function GPTResponse({
     };
     
     generateClarificationFurigana();
-  }, [responseType, selectedLanguage, responseId, response, clarificationFuriganaArray]);
+  }, [responseType, selectedLanguage, responseId, response, clarificationFuriganaArray, furiganaRequested]);
 
   // Handle furigana updates from StandardResponse
   const handleFuriganaGenerated = (newFurigana: string) => {
@@ -319,6 +332,9 @@ export default function GPTResponse({
   const handleFuriganaToggle = async () => {
     const newState = !localFuriganaEnabled;
     setLocalFuriganaEnabled(newState);
+    if (newState) {
+      setFuriganaRequested(true);
+    }
     // Only close dropdown for non-Japanese languages (Japanese has multiple options)
     if (selectedLanguage !== 'ja') {
       setShowFuriganaDropdown(false);
@@ -1177,8 +1193,17 @@ export default function GPTResponse({
       </div>
 
       {/* ------------ GPTResponse content ------------ */}
-      <div className={`whitespace-pre-wrap overflow-x-auto ${selectedDeckTitle === 'flashcard' ? 'w-full flex justify-center items-center' : 'w-[90%]'}`}>
-        <ExpandableContent maxHeight={262.5} className="overflow-x-auto w-full">
+      <div
+        className={`whitespace-pre-wrap overflow-x-auto ${selectedDeckTitle === 'flashcard' ? 'w-full flex justify-center items-center' : 'w-[90%]'}`}
+        onClick={() => setFuriganaRequested(true)}
+      >
+        <ExpandableContent
+          maxHeight={262.5}
+          className="overflow-x-auto w-full"
+          onExpandedChange={(expanded) => {
+            if (expanded) setFuriganaRequested(true);
+          }}
+        >
           {responseType === 'clarification' ? (
             // Special handling for clarifications: parse into blocks and render each appropriately
             (() => {
@@ -1208,6 +1233,7 @@ export default function GPTResponse({
                           hideContent={hideContent}
                           containerWidth={containerWidth}
                           isFlashcard={selectedDeckTitle === 'flashcard'}
+                          allowFuriganaGeneration={furiganaRequested}
                         />
                       );
                     })()
@@ -1246,6 +1272,7 @@ export default function GPTResponse({
                         hideContent={hideContent}
                         containerWidth={containerWidth}
                         isFlashcard={selectedDeckTitle === 'flashcard'}
+                        allowFuriganaGeneration={furiganaRequested}
                       />
                     ) : (
                       // Otherwise use the existing custom logic for other numbered items
