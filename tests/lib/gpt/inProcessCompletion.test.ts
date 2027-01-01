@@ -39,6 +39,12 @@ const prismaMock = prisma as unknown as {
 
 const STUDY_CARD = '1/ 日本語\n2/ にほんご\n3/ nihongo\n4/ Japanese';
 
+const JA_TABLE = [
+  '| Kanji | Kana | Romaji | Function | Root |',
+  '|-------|------|--------|----------|------|',
+  '| 日本語 | にほんご | nihongo | Japanese (noun) | - |',
+].join('\n');
+
 describe('in-process xAI completion', () => {
   const fetchMock = jest.fn();
 
@@ -50,11 +56,12 @@ describe('in-process xAI completion', () => {
 
   it('generates a breakdown without fetching /api/openai', async () => {
     prismaMock.gPTResponse.findUnique.mockResolvedValue(null);
-    completeChatMock.mockResolvedValue('breakdown text');
+    completeChatMock.mockResolvedValue(JA_TABLE);
 
     const result = await getBreakdown(STUDY_CARD, 'ja', undefined, false, 'session-user');
 
-    expect(result.breakdown).toBe('breakdown text');
+    expect(result.breakdown).toBe(JA_TABLE);
+    expect(result.mobileBreakdown).toBe('**日本語** (にほんご, nihongo) - Japanese (noun)');
     expect(completeChatMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -75,11 +82,12 @@ describe('in-process xAI completion', () => {
       language: { code: 'ja' },
     });
     prismaMock.communityResponse.update.mockResolvedValue({});
-    completeChatMock.mockResolvedValue('community breakdown');
+    completeChatMock.mockResolvedValue(JA_TABLE);
 
     const result = await getCommunityBreakdown('community-1', false, 'session-user');
 
-    expect(result.breakdown).toBe('community breakdown');
+    expect(result.breakdown).toBe(JA_TABLE);
+    expect(result.mobileBreakdown).toBe('**日本語** (にほんご, nihongo) - Japanese (noun)');
     expect(completeChatMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).not.toHaveBeenCalled();
   });
