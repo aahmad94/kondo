@@ -218,6 +218,7 @@ const BreakdownModal: React.FC<BreakdownModalProps> = ({
           onClose={() => setIsVoiceChatOpen(false)}
           responseText={originalResponse}
           language={selectedLanguage}
+          responseId={responseId}
         />
       )}
     </div>
