@@ -1,6 +1,5 @@
-import fs from 'fs';
-import path from 'path';
 import { completeChat } from '@/lib/gpt/completeChat';
+import { getPrompt } from '@/lib/gpt/promptLoader';
 import { normalizeFuriganaHtml } from './furiganaHtml';
 
 /**
@@ -9,8 +8,7 @@ import { normalizeFuriganaHtml } from './furiganaHtml';
  * plain-text study card instead of ruby markup.
  */
 export async function generateFuriganaMarkup(japaneseText: string): Promise<string> {
-  const promptPath = path.join(process.cwd(), 'prompts', 'furigana_prompt.txt');
-  const systemPrompt = fs.readFileSync(promptPath, 'utf-8');
+  const systemPrompt = getPrompt('furigana_prompt.txt');
 
   const result = await completeChat([
     { role: 'system', content: systemPrompt },
