@@ -1,6 +1,12 @@
 import prisma from '../database/prisma';
 import { gateDailyResponseFeature } from '../stripe/subscriptionService';
-import { getElevenLabsSpeed, getElevenLabsVoiceId } from '../utils/ttsConfig';
+import {
+  cachedAudioOrNull,
+  pickStoredTtsAudio,
+  synthesizeSpeech,
+  withInFlightTts,
+  type TtsAudio,
+} from '../utils/ttsAudioCache';
 
 /**
  * Gets or generates audio for a community response with caching.
@@ -49,25 +55,13 @@ export async function getCommunityAudio(
     // once per (user, communityResponseId, day). The client-side
     // /api/stripe/check-and-record-usage path handles the parallel case
     // where the client short-circuits this endpoint entirely.
-    if (existingCommunityResponse.audio && existingCommunityResponse.audioMimeType) {
+    const cached = cachedAudioOrNull(existingCommunityResponse);
+    if (cached) {
       await commitQuota();
-      return {
-        audio: existingCommunityResponse.audio,
-        mimeType: existingCommunityResponse.audioMimeType
-      };
+      return cached;
     }
 
-    // Generate new audio since we don't have it cached
-    const audioResult = await generateCommunityAudio(text, language);
-
-    // Update the community response with the new audio
-    await prisma.communityResponse.update({
-      where: { id: communityResponseId },
-      data: {
-        audio: audioResult.audio,
-        audioMimeType: audioResult.mimeType
-      }
-    });
+    const audioResult = await getOrCreateCommunityAudio(communityResponseId, text, language);
 
     await commitQuota();
     return audioResult;
@@ -77,50 +71,36 @@ export async function getCommunityAudio(
   }
 }
 
-/**
- * Generates audio for community response content using ElevenLabs
- */
-async function generateCommunityAudio(
-  text: string,
-  language: string
-): Promise<{ audio: string; mimeType: string }> {
-  try {
-    const voiceId = getElevenLabsVoiceId(language);
-    const speed = getElevenLabsSpeed(language);
+async function readCommunityAudio(communityResponseId: string): Promise<TtsAudio | null> {
+  const row = await prisma.communityResponse.findUnique({
+    where: { id: communityResponseId },
+    select: { audio: true, audioMimeType: true },
+  });
+  return cachedAudioOrNull(row);
+}
 
-    const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'xi-api-key': process.env.ELEVENLABS_API_KEY || '',
+async function getOrCreateCommunityAudio(
+  communityResponseId: string,
+  text: string,
+  language: string,
+): Promise<TtsAudio> {
+  return withInFlightTts(`community:${communityResponseId}`, async () => {
+    const existing = await readCommunityAudio(communityResponseId);
+    if (existing) return existing;
+
+    const synthesized = await synthesizeSpeech(text, language);
+    const written = await prisma.communityResponse.updateMany({
+      where: { id: communityResponseId, audio: null },
+      data: {
+        audio: synthesized.audio,
+        audioMimeType: synthesized.mimeType,
       },
-      body: JSON.stringify({
-        text,
-        model_id: 'eleven_flash_v2_5',
-        voice_settings: {
-          speed,
-          stability: 0.50,
-          similarity_boost: 0.75,
-          style: 0.0,
-          use_speaker_boost: true
-        },
-      }),
     });
 
-    if (!response.ok) {
-      throw new Error('Failed to convert text to speech');
-    }
-
-    const audioBlob = await response.blob();
-    const audioArrayBuffer = await audioBlob.arrayBuffer();
-    const audioBase64 = Buffer.from(audioArrayBuffer).toString('base64');
-
-    return {
-      audio: audioBase64,
-      mimeType: audioBlob.type
-    };
-  } catch (error) {
-    console.error('Error generating community audio:', error);
-    throw error;
-  }
+    return pickStoredTtsAudio(
+      synthesized,
+      written.count,
+      () => readCommunityAudio(communityResponseId),
+    );
+  });
 }
