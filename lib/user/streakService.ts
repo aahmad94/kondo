@@ -1,4 +1,7 @@
+import type { Prisma } from '@prisma/client';
 import prisma from '@/lib/database/prisma';
+
+type StreakDbClient = Prisma.TransactionClient | typeof prisma;
 
 export interface StreakData {
   currentStreak: number;
@@ -11,13 +14,13 @@ export interface StreakData {
 /**
  * Gets or creates a streak record for a user
  */
-export async function getOrCreateStreak(userId: string) {
-  let streak = await prisma.streak.findUnique({
+export async function getOrCreateStreak(userId: string, db: StreakDbClient = prisma) {
+  let streak = await db.streak.findUnique({
     where: { userId }
   });
 
   if (!streak) {
-    streak = await prisma.streak.create({
+    streak = await db.streak.create({
       data: {
         userId,
         currentStreak: 0,
@@ -85,8 +88,12 @@ function isYesterday(date: Date, timezone: string): boolean {
  * @param userId - The user's ID
  * @param timezone - The user's timezone (e.g., 'America/New_York', 'Asia/Tokyo'). Defaults to UTC if not provided.
  */
-export async function updateStreakOnActivity(userId: string, timezone: string = 'UTC'): Promise<StreakData> {
-  const streak = await getOrCreateStreak(userId);
+export async function updateStreakOnActivity(
+  userId: string,
+  timezone: string = 'UTC',
+  db: StreakDbClient = prisma,
+): Promise<StreakData> {
+  const streak = await getOrCreateStreak(userId, db);
   
   const now = new Date();
   let newCurrentStreak = streak.currentStreak;
@@ -119,7 +126,7 @@ export async function updateStreakOnActivity(userId: string, timezone: string = 
     }
 
     // Update the streak in the database
-    await prisma.streak.update({
+    await db.streak.update({
       where: { userId },
       data: {
         currentStreak: newCurrentStreak,
