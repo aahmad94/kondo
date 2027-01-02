@@ -744,6 +744,110 @@ export async function deleteCommunityResponse(userId: string, communityResponseI
   }
 }
 
+const COMMUNITY_DECK_IMPORT_CHUNK_SIZE = 50;
+
+type CommunityDeckImportRow = {
+  id: string;
+  creatorUserId: string;
+  content: string;
+  breakdown: string | null;
+  mobileBreakdown: string | null;
+  furigana: string | null;
+  audio: string | null;
+  audioMimeType: string | null;
+  responseType: string;
+};
+
+type CommunityDeckImportTx = {
+  gPTResponse: {
+    createManyAndReturn: typeof prisma.gPTResponse.createManyAndReturn;
+  };
+  bookmark: {
+    update: typeof prisma.bookmark.update;
+  };
+  communityImport: {
+    createMany: typeof prisma.communityImport.createMany;
+  };
+  communityResponse: {
+    updateMany: typeof prisma.communityResponse.updateMany;
+  };
+};
+
+async function writeImportedCommunityChunk(
+  tx: CommunityDeckImportTx,
+  args: {
+    userId: string;
+    languageId: string;
+    bookmarkId: string;
+    responses: CommunityDeckImportRow[];
+    markFirstImportAsBookmarkCreated: boolean;
+  }
+) {
+  const { userId, languageId, bookmarkId, responses, markFirstImportAsBookmarkCreated } = args;
+
+  const importedResponses = await tx.gPTResponse.createManyAndReturn({
+    data: responses.map((communityResponse) => ({
+      content: communityResponse.content,
+      userId,
+      languageId,
+      source: 'imported',
+      communityResponseId: communityResponse.id,
+      breakdown: communityResponse.breakdown,
+      mobileBreakdown: communityResponse.mobileBreakdown,
+      furigana: communityResponse.furigana,
+      audio: communityResponse.audio,
+      audioMimeType: communityResponse.audioMimeType,
+      responseType: communityResponse.responseType || 'response',
+      // For clarifications, auto-enable furigana and disable kana
+      isFuriganaEnabled: communityResponse.responseType === 'clarification',
+      isKanaEnabled: communityResponse.responseType !== 'clarification'
+    }))
+  });
+
+  const importedByCommunityId = new Map(
+    importedResponses.map((importedResponse) => [importedResponse.communityResponseId, importedResponse])
+  );
+
+  await tx.bookmark.update({
+    where: { id: bookmarkId },
+    data: {
+      responses: {
+        connect: importedResponses.map((importedResponse) => ({ id: importedResponse.id }))
+      },
+      updatedAt: new Date()
+    }
+  });
+
+  await tx.communityImport.createMany({
+    data: responses.map((communityResponse, index) => {
+      const importedResponse = importedByCommunityId.get(communityResponse.id);
+      if (!importedResponse) {
+        throw new Error('Failed to match imported response to community card');
+      }
+
+      return {
+        userId,
+        communityResponseId: communityResponse.id,
+        importedResponseId: importedResponse.id,
+        importedBookmarkId: bookmarkId,
+        wasBookmarkCreated: markFirstImportAsBookmarkCreated && index === 0
+      };
+    })
+  });
+
+  await tx.communityResponse.updateMany({
+    where: { id: { in: responses.map((communityResponse) => communityResponse.id) } },
+    data: {
+      importCount: {
+        increment: 1
+      }
+    }
+  });
+
+  const firstImported = importedByCommunityId.get(responses[0].id) ?? importedResponses[0];
+  return { importedResponses, firstImported };
+}
+
 /**
  * Imports an entire community bookmark (all responses with the same bookmark title)
  */
@@ -757,162 +861,136 @@ export async function importEntireCommunityBookmark(
     // Get user's language ID to ensure consistency
     const userLanguageId = await getUserLanguageId(userId);
 
-    // Get all community responses with this bookmark title in user's language
-    const communityResponses = await prisma.communityResponse.findMany({
-      where: {
-        bookmarkTitle: communityBookmarkTitle,
-        languageId: userLanguageId,
-        isActive: true
-      },
-      include: {
-        creator: { select: { alias: true } },
-        language: { select: { id: true, code: true } }
-      }
-    });
+    let cursorId: string | undefined;
+    let sawCommunityRows = false;
+    let importedCount = 0;
+    let firstImportedResponse: Awaited<ReturnType<typeof writeImportedCommunityChunk>>['firstImported'] | undefined;
+    let bookmark: { id: string } | undefined;
+    let wasBookmarkCreated = false;
 
-    if (communityResponses.length === 0) {
+    while (true) {
+      // Load community cards in bounded pages so a large deck is not fetched at once
+      const communityResponses = await prisma.communityResponse.findMany({
+        where: {
+          bookmarkTitle: communityBookmarkTitle,
+          languageId: userLanguageId,
+          isActive: true
+        },
+        include: {
+          creator: { select: { alias: true } },
+          language: { select: { id: true, code: true } }
+        },
+        orderBy: { id: 'asc' },
+        take: COMMUNITY_DECK_IMPORT_CHUNK_SIZE,
+        ...(cursorId ? { skip: 1, cursor: { id: cursorId } } : {})
+      });
+
+      if (communityResponses.length === 0) {
+        break;
+      }
+
+      sawCommunityRows = true;
+
+      const responseIds = communityResponses.map(r => r.id);
+      const existingImports = await prisma.communityImport.findMany({
+        where: {
+          userId,
+          communityResponseId: { in: responseIds }
+        }
+      });
+
+      const responsesToImport = communityResponses.filter(response => 
+        response.creatorUserId !== userId && // Can't import own responses
+        !existingImports.some(imp => imp.communityResponseId === response.id)
+      );
+
+      if (responsesToImport.length > 0) {
+        const chunkResult = await prisma.$transaction(async (tx) => {
+          let chunkBookmark = bookmark;
+          let chunkWasBookmarkCreated = wasBookmarkCreated;
+
+          if (!chunkBookmark) {
+            if (targetBookmarkId) {
+              chunkBookmark = await tx.bookmark.findFirst({
+                where: {
+                  id: targetBookmarkId,
+                  userId
+                }
+              }) ?? undefined;
+
+              if (!chunkBookmark) {
+                throw new Error('Target bookmark not found or does not belong to you');
+              }
+            } else {
+              const existingBookmark = await tx.bookmark.findFirst({
+                where: {
+                  userId,
+                  title: communityBookmarkTitle,
+                  languageId: userLanguageId
+                }
+              });
+
+              if (existingBookmark) {
+                chunkBookmark = existingBookmark;
+              } else {
+                chunkBookmark = await tx.bookmark.create({
+                  data: {
+                    title: communityBookmarkTitle,
+                    userId,
+                    languageId: userLanguageId
+                  }
+                });
+                chunkWasBookmarkCreated = true;
+              }
+            }
+          }
+
+          const written = await writeImportedCommunityChunk(tx, {
+            userId,
+            languageId: userLanguageId,
+            bookmarkId: chunkBookmark.id,
+            responses: responsesToImport,
+            markFirstImportAsBookmarkCreated: chunkWasBookmarkCreated && importedCount === 0
+          });
+
+          return {
+            ...written,
+            bookmark: chunkBookmark,
+            wasBookmarkCreated: chunkWasBookmarkCreated
+          };
+        });
+
+        bookmark = chunkResult.bookmark;
+        wasBookmarkCreated = chunkResult.wasBookmarkCreated;
+        if (!firstImportedResponse) {
+          firstImportedResponse = chunkResult.firstImported;
+        }
+        importedCount += chunkResult.importedResponses.length;
+      }
+
+      cursorId = communityResponses[communityResponses.length - 1].id;
+      if (communityResponses.length < COMMUNITY_DECK_IMPORT_CHUNK_SIZE) {
+        break;
+      }
+    }
+
+    if (!sawCommunityRows) {
       return { success: false, error: 'No responses found for this bookmark' };
     }
 
-    // Check if user already imported any of these responses
-    const responseIds = communityResponses.map(r => r.id);
-    const existingImports = await prisma.communityImport.findMany({
-      where: {
-        userId,
-        communityResponseId: { in: responseIds }
-      }
-    });
-
-    // Filter out already imported responses
-    const responsesToImport = communityResponses.filter(response => 
-      response.creatorUserId !== userId && // Can't import own responses
-      !existingImports.some(imp => imp.communityResponseId === response.id)
-    );
-
-    if (responsesToImport.length === 0) {
+    if (importedCount === 0 || !bookmark || !firstImportedResponse) {
       return { success: false, error: 'All responses from this bookmark have already been imported or are your own' };
     }
-
-    // Use transaction to ensure atomicity
-    const result = await prisma.$transaction(async (tx) => {
-      let bookmark;
-      let wasBookmarkCreated = false;
-
-      if (targetBookmarkId) {
-        // Use existing bookmark
-        bookmark = await tx.bookmark.findFirst({
-          where: {
-            id: targetBookmarkId,
-            userId
-          }
-        });
-
-        if (!bookmark) {
-          throw new Error('Target bookmark not found or does not belong to you');
-        }
-      } else {
-        // Check if user already has a bookmark with this title
-        const existingBookmark = await tx.bookmark.findFirst({
-          where: {
-            userId,
-            title: communityBookmarkTitle,
-            languageId: userLanguageId
-          }
-        });
-
-        if (existingBookmark) {
-          bookmark = existingBookmark;
-        } else {
-          // Create new bookmark
-          bookmark = await tx.bookmark.create({
-            data: {
-              title: communityBookmarkTitle,
-              userId,
-              languageId: userLanguageId
-            }
-          });
-          wasBookmarkCreated = true;
-        }
-      }
-
-      const importedResponses = [];
-      const communityImports = [];
-
-      // Import all responses
-      for (const communityResponse of responsesToImport) {
-        // Create the imported GPTResponse
-        const importedResponse = await tx.gPTResponse.create({
-          data: {
-            content: communityResponse.content,
-            userId,
-            languageId: userLanguageId,
-            source: 'imported',
-            communityResponseId: communityResponse.id,
-            breakdown: communityResponse.breakdown,
-            mobileBreakdown: communityResponse.mobileBreakdown,
-            furigana: communityResponse.furigana,
-            audio: communityResponse.audio,
-            audioMimeType: communityResponse.audioMimeType,
-            responseType: communityResponse.responseType || 'response',
-            // For clarifications, auto-enable furigana and disable kana
-            isFuriganaEnabled: communityResponse.responseType === 'clarification',
-            isKanaEnabled: communityResponse.responseType !== 'clarification',
-            bookmarks: {
-              connect: { id: bookmark.id }
-            }
-          }
-        });
-
-        importedResponses.push(importedResponse);
-
-        // Create import tracking record
-        const communityImport = await tx.communityImport.create({
-          data: {
-            userId,
-            communityResponseId: communityResponse.id,
-            importedResponseId: importedResponse.id,
-            importedBookmarkId: bookmark.id,
-            wasBookmarkCreated: wasBookmarkCreated && importedResponses.length === 1 // Only first one creates bookmark
-          }
-        });
-
-        communityImports.push(communityImport);
-
-        // Increment import count on community response
-        await tx.communityResponse.update({
-          where: { id: communityResponse.id },
-          data: {
-            importCount: {
-              increment: 1
-            }
-          }
-        });
-      }
-
-      // Update the bookmark's updatedAt field to reflect the interaction
-      await tx.bookmark.update({
-        where: { id: bookmark.id },
-        data: { updatedAt: new Date() }
-      });
-
-      return {
-        responses: importedResponses,
-        bookmark,
-        wasBookmarkCreated,
-        communityImports,
-        importedCount: importedResponses.length
-      };
-    });
 
     // Update user's streak since they added responses to a deck
     const streakData = await updateStreakOnActivity(userId, timezone || 'UTC');
 
     return {
       success: true,
-      response: result.responses[0], // Return first response for compatibility
-      bookmark: result.bookmark,
-      wasBookmarkCreated: result.wasBookmarkCreated,
-      importedCount: result.importedCount,
+      response: firstImportedResponse, // Return first response for compatibility
+      bookmark,
+      wasBookmarkCreated,
+      importedCount,
       streakData
     };
   } catch (error) {

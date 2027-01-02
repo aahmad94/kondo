@@ -45,14 +45,19 @@ export async function deleteBookmark(userId: string, bookmarkId: string) {
       });
 
       // Handle community import count decrements for imported responses
-      for (const response of responsesToDelete) {
-        if (response.communityImport) {
-          // This is an imported response, decrement the community response import count
-          await tx.communityResponse.update({
-            where: { id: response.communityImport.communityResponseId },
-            data: { importCount: { decrement: 1 } }
-          });
-        }
+      const communityResponseIds = [
+        ...new Set(
+          responsesToDelete
+            .map((response) => response.communityImport?.communityResponseId)
+            .filter((id): id is string => Boolean(id))
+        )
+      ];
+
+      if (communityResponseIds.length > 0) {
+        await tx.communityResponse.updateMany({
+          where: { id: { in: communityResponseIds } },
+          data: { importCount: { decrement: 1 } }
+        });
       }
 
       // Delete all GPTResponses associated with this bookmark
