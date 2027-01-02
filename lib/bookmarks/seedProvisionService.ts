@@ -5,6 +5,7 @@ import {
   SEEDABLE_DECK_TITLES,
   canonicalDefaultTitle,
   isReservedDeckTitle,
+  isSeedableDeckTitle,
 } from './defaultDecks';
 
 const catalogSelect = {
@@ -138,6 +139,46 @@ async function createMissingDefaultDecks(
       }
     }
   }
+}
+
+/**
+ * One lightweight query used on the Google sign-in path. Returns true only
+ * when every default deck already exists for this user+language and every
+ * seedable deck has seedProvisionedAt. Missing decks — including a language
+ * the user just switched to, such as Thai — return false so provisioning
+ * still runs.
+ */
+export async function areSeedableDecksProvisioned(
+  userId: string,
+  languageId: string
+): Promise<boolean> {
+  const decks = await prisma.bookmark.findMany({
+    where: { userId, languageId },
+    select: { title: true, seedProvisionedAt: true },
+  });
+
+  const presentDefaults = new Set<string>();
+  const seedableProvisioned = new Map<string, boolean>();
+
+  for (const deck of decks) {
+    const canonical = canonicalDefaultTitle(deck.title);
+    if (!canonical) continue;
+    presentDefaults.add(canonical);
+    if (!isSeedableDeckTitle(canonical)) continue;
+
+    const already = seedableProvisioned.get(canonical);
+    if (already === false || !deck.seedProvisionedAt) {
+      seedableProvisioned.set(canonical, false);
+    } else {
+      seedableProvisioned.set(canonical, true);
+    }
+  }
+
+  for (const title of DEFAULT_DECK_TITLES) {
+    if (!presentDefaults.has(title)) return false;
+  }
+
+  return SEEDABLE_DECK_TITLES.every((title) => seedableProvisioned.get(title) === true);
 }
 
 /**
