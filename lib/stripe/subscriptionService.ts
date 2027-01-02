@@ -1,7 +1,10 @@
 import 'server-only';
+import type { Prisma } from '@prisma/client';
 import prisma from '@/lib/database/prisma';
 import stripe from './stripeClient';
 import { FREE_LIMITS, type QuotaType, type QuotaResult } from './quotaLimits';
+
+type QuotaDbClient = Prisma.TransactionClient | typeof prisma;
 
 // Re-export client-safe constants/types so existing server imports keep working.
 export { FREE_LIMITS };
@@ -353,10 +356,11 @@ export async function migrateQuotaConsumption(
   userId: string,
   fromResponseId: string,
   toResponseId: string,
+  db: QuotaDbClient = prisma,
 ): Promise<void> {
   if (!fromResponseId || !toResponseId || fromResponseId === toResponseId) return;
   try {
-    await prisma.quotaConsumption.updateMany({
+    await db.quotaConsumption.updateMany({
       where: { userId, responseId: fromResponseId },
       data: { responseId: toResponseId },
     });
