@@ -44,7 +44,7 @@ import {
 } from './ui';
 import Tooltip from './Tooltip';
 import { trackBreakdownClick, trackPauseToggle } from '@/lib/analytics';
-import { extractExpressions, prepareTextForSpeech, getAliasCSSVars, parseClarificationResponse, normalizeFuriganaArray } from '@/lib/utils';
+import { extractExpressions, prepareTextForSpeech, getAliasCSSVars, parseClarificationResponse, normalizeFuriganaArray, isFuriganaDisplayed } from '@/lib/utils';
 import { useTheme } from '../contexts/ThemeContext';
 import { deleteCommunityResponseAction } from '../../actions/community';
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -111,6 +111,11 @@ export default function CommunityResponse(props: ResponseProps) {
   const [localPhoneticEnabled, setLocalPhoneticEnabled] = useState(isGPTResponseProps(props) ? props.data.isPhoneticEnabled : true);
   const [localKanaEnabled, setLocalKanaEnabled] = useState(isGPTResponseProps(props) ? props.data.isKanaEnabled : false);
   const [showFuriganaDropdown, setShowFuriganaDropdown] = useState(false);
+  const furiganaDisplayed = isFuriganaDisplayed(
+    localFuriganaEnabled,
+    currentFurigana,
+    data.responseType,
+  );
 
   // Community-specific state
   const [isImporting, setIsImporting] = useState(false);
@@ -843,7 +848,7 @@ export default function CommunityResponse(props: ResponseProps) {
                 onClick={() => setShowFuriganaDropdown(!showFuriganaDropdown)}
                 className="text-foreground hover:text-muted-foreground transition-colors duration-200"
               >
-                {localFuriganaEnabled ? <EyeIcon className="h-6 w-6" /> : <EyeSlashIcon className="h-6 w-6" />}
+                {furiganaDisplayed ? <EyeIcon className="h-6 w-6" /> : <EyeSlashIcon className="h-6 w-6" />}
               </button>
               
               {showFuriganaDropdown && (
@@ -852,14 +857,15 @@ export default function CommunityResponse(props: ResponseProps) {
                     <label className="flex items-center gap-2 text-sm">
                       <input 
                         type="checkbox" 
-                        checked={localFuriganaEnabled}
+                        checked={furiganaDisplayed}
                         onChange={(e) => {
-                          setLocalFuriganaEnabled(e.target.checked);
-                          if (e.target.checked) {
+                          const nextEnabled = e.target.checked;
+                          setLocalFuriganaEnabled(nextEnabled);
+                          if (nextEnabled) {
                             setFuriganaRequested(true);
                           }
                           if (props.onFuriganaToggle && data.id) {
-                            props.onFuriganaToggle(data.id, e.target.checked);
+                            props.onFuriganaToggle(data.id, nextEnabled);
                           }
                         }}
                       />
