@@ -1,8 +1,7 @@
 import 'server-only';
-import fs from 'fs';
-import path from 'path';
 import { completeChat } from './completeChat';
 import { tableToMobileBreakdown } from './breakdownFormat';
+import { getPrompt } from './promptLoader';
 
 export type BreakdownPair = {
   desktop: string;
@@ -12,8 +11,7 @@ export type BreakdownPair = {
 
 function loadBreakdownPrompt(languageCode: string, mobile: boolean): string {
   const suffix = mobile ? 'mobile_breakdown' : 'breakdown';
-  const promptPath = path.join(process.cwd(), 'prompts', `${languageCode}_gpt_${suffix}_prompt.txt`);
-  return fs.readFileSync(promptPath, 'utf8');
+  return getPrompt(`${languageCode}_gpt_${suffix}_prompt.txt`);
 }
 
 async function generateBreakdownText(

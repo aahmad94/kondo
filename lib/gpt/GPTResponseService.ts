@@ -3,7 +3,14 @@ import prisma from '../database/prisma';
 import { getUserLanguageId } from '../user/languageService';
 import { updateStreakOnActivity, type StreakData } from '../user/streakService';
 import { gateDailyResponseFeature } from '../stripe/subscriptionService';
-import { getElevenLabsSpeed, getElevenLabsVoiceId } from '../utils/ttsConfig';
+import {
+  cachedAudioOrNull,
+  getOrSynthesizeTempTtsAudio,
+  pickStoredTtsAudio,
+  synthesizeSpeech,
+  withInFlightTts,
+  type TtsAudio,
+} from '../utils/ttsAudioCache';
 import { ensureBreakdownPair } from './ensureBreakdownPair';
 
 type ValidRank = 1 | 2 | 3;
@@ -319,6 +326,8 @@ export async function convertTextToSpeech(text: string, language: string, respon
   const { commit: commitQuota } = await gateDailyResponseFeature('tts', userId, responseId);
 
   try {
+    let persistTarget: { table: 'gpt' | 'seed'; id: string } | null = null;
+
     // Only check database if we have a responseId
     if (responseId) {
       const existingResponse = await prisma.gPTResponse.findUnique({
@@ -331,7 +340,8 @@ export async function convertTextToSpeech(text: string, language: string, respon
         }
       });
 
-      if (existingResponse?.audio && existingResponse?.audioMimeType) {
+      const cached = cachedAudioOrNull(existingResponse);
+      if (cached) {
         // DB cache hit: no ElevenLabs call needed. Still call commitQuota()
         // so this access counts toward today's quota — the gate above
         // already enforced free-user limits and the dedup logic ensures we
@@ -339,10 +349,7 @@ export async function convertTextToSpeech(text: string, language: string, respon
         // /api/stripe/check-and-record-usage path handles the parallel case
         // where the client short-circuits this endpoint entirely.
         await commitQuota();
-        return {
-          audio: existingResponse.audio,
-          mimeType: existingResponse.audioMimeType
-        };
+        return cached;
       }
 
       // Seed copies share catalog audio instead of duplicating the blob
@@ -351,81 +358,84 @@ export async function convertTextToSpeech(text: string, language: string, respon
           where: { id: existingResponse.seedResponseId },
           select: { audio: true, audioMimeType: true },
         });
-        if (catalog?.audio && catalog?.audioMimeType) {
+        const catalogCached = cachedAudioOrNull(catalog);
+        if (catalogCached) {
           await commitQuota();
-          return {
-            audio: catalog.audio,
-            mimeType: catalog.audioMimeType,
-          };
+          return catalogCached;
         }
+        persistTarget = { table: 'seed', id: existingResponse.seedResponseId };
+      } else if (existingResponse) {
+        persistTarget = { table: 'gpt', id: responseId };
       }
     }
 
-    const voiceId = getElevenLabsVoiceId(language);
-    const speed = getElevenLabsSpeed(language);
-
-    const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'xi-api-key': process.env.ELEVENLABS_API_KEY || '',
-      },
-      body: JSON.stringify({
-        text,
-        model_id: 'eleven_flash_v2_5',
-        voice_settings: {
-          speed,
-          stability: 0.50,
-          similarity_boost: 0.75,
-          style: 0.0,
-          use_speaker_boost: true
-        },
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error('Failed to convert text to speech');
-    }
-
-    const audioBlob = await response.blob();
-    const audioArrayBuffer = await audioBlob.arrayBuffer();
-    const audioBase64 = Buffer.from(audioArrayBuffer).toString('base64');
-
-    // Only save to database if we have a responseId and the response exists
-    if (responseId) {
-      const responseExists = await prisma.gPTResponse.findUnique({
-        where: { id: responseId },
-        select: { id: true, seedResponseId: true, source: true },
-      });
-
-      if (responseExists?.seedResponseId) {
-        await prisma.seedResponse.update({
-          where: { id: responseExists.seedResponseId },
-          data: {
-            audio: audioBase64,
-            audioMimeType: audioBlob.type,
-          },
-        });
-      } else if (responseExists) {
-        await prisma.gPTResponse.update({
-          where: { id: responseId },
-          data: {
-            audio: audioBase64,
-            audioMimeType: audioBlob.type
-          }
-        });
-      }
-    }
+    // Persisted cards share one in-flight synthesis and a DB winner-picker.
+    // Unsaved / temp ids use a short-lived process cache keyed by text+voice.
+    const audioResult = persistTarget
+      ? await getOrCreatePersistedTtsAudio(persistTarget, text, language)
+      : await getOrSynthesizeTempTtsAudio(text, language);
 
     await commitQuota();
-    return {
-      audio: audioBase64,
-      mimeType: audioBlob.type
-    };
+    return audioResult;
   } catch (error) {
     console.error('Error converting text to speech:', error);
     throw error;
   }
+}
+
+async function readGptResponseAudio(responseId: string): Promise<TtsAudio | null> {
+  const row = await prisma.gPTResponse.findUnique({
+    where: { id: responseId },
+    select: { audio: true, audioMimeType: true },
+  });
+  return cachedAudioOrNull(row);
+}
+
+async function readSeedResponseAudio(seedResponseId: string): Promise<TtsAudio | null> {
+  const row = await prisma.seedResponse.findUnique({
+    where: { id: seedResponseId },
+    select: { audio: true, audioMimeType: true },
+  });
+  return cachedAudioOrNull(row);
+}
+
+async function getOrCreatePersistedTtsAudio(
+  target: { table: 'gpt' | 'seed'; id: string },
+  text: string,
+  language: string,
+): Promise<TtsAudio> {
+  const inFlightKey = `${target.table}:${target.id}`;
+
+  return withInFlightTts(inFlightKey, async () => {
+    const existing = target.table === 'seed'
+      ? await readSeedResponseAudio(target.id)
+      : await readGptResponseAudio(target.id);
+    if (existing) return existing;
+
+    const synthesized = await synthesizeSpeech(text, language);
+    const data = {
+      audio: synthesized.audio,
+      audioMimeType: synthesized.mimeType,
+    };
+
+    const written = target.table === 'seed'
+      ? await prisma.seedResponse.updateMany({
+          where: { id: target.id, audio: null },
+          data,
+        })
+      : await prisma.gPTResponse.updateMany({
+          where: { id: target.id, audio: null },
+          data,
+        });
+
+    return pickStoredTtsAudio(
+      synthesized,
+      written.count,
+      () => target.table === 'seed'
+        ? readSeedResponseAudio(target.id)
+        : readGptResponseAudio(target.id),
+    );
+  });
 }
 
 export async function getBreakdown(text: string, language: string, responseId?: string, isMobile?: boolean, userId?: string) {

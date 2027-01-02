@@ -1521,6 +1521,7 @@ export default function GPTResponse({
           onClose={() => setIsVoiceChatOpen(false)}
           responseText={response}
           language={selectedLanguage}
+          responseId={responseId}
         />
       )}
 

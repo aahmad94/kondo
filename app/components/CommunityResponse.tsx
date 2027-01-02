@@ -1129,6 +1129,7 @@ export default function CommunityResponse(props: ResponseProps) {
           onClose={() => setIsVoiceChatOpen(false)}
           responseText={data.content}
           language={selectedLanguage}
+          responseId={data.id}
         />
       )}
 

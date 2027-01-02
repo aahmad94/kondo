@@ -1,13 +1,7 @@
-import fs from 'fs';
-import path from 'path';
 import { completeChat } from '@/lib/gpt/completeChat';
+import { getPrompt } from '@/lib/gpt/promptLoader';
 import { buildFuriganaBatchUserMessage, parseFuriganaBatchResult } from './furiganaBatch';
 import { normalizeFuriganaHtml } from './furiganaHtml';
-
-function readFuriganaPrompt(): string {
-  const promptPath = path.join(process.cwd(), 'prompts', 'furigana_prompt.txt');
-  return fs.readFileSync(promptPath, 'utf-8');
-}
 
 /**
  * The language study prompt tells the model to answer as numbered 1/ 2/ 3/ 4/
@@ -15,7 +9,7 @@ function readFuriganaPrompt(): string {
  * plain-text study card instead of ruby markup.
  */
 export async function generateFuriganaMarkup(japaneseText: string): Promise<string> {
-  const systemPrompt = readFuriganaPrompt();
+  const systemPrompt = getPrompt('furigana_prompt.txt');
 
   const result = await completeChat([
     { role: 'system', content: systemPrompt },
@@ -40,7 +34,7 @@ export async function generateFuriganaMarkupBatch(phrases: string[]): Promise<st
   }
 
   const systemPrompt = [
-    readFuriganaPrompt(),
+    getPrompt('furigana_prompt.txt'),
     '',
     'When the user message lists multiple phrases, return one converted line per phrase in the same order. Keep every other rule above.',
   ].join('\n');
