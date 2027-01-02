@@ -5,6 +5,7 @@ import { PrismaAdapter } from "@next-auth/prisma-adapter"
 import { Inngest } from 'inngest'
 import {
   prisma,
+  areSeedableDecksProvisioned,
   ensureDefaultBookmarksForAllActiveLanguages,
   ensureDefaultDecksAndSeeds,
 } from '@/lib'
@@ -84,7 +85,21 @@ export const authOptions: NextAuthOptions = {
           select: { languageId: true },
         });
         if (preference) {
-          await ensureDefaultDecksAndSeeds(existingUser.id, preference.languageId);
+          // Returning users: skip the full deck load / seed copy when this
+          // language is already provisioned. A language switch (or a newly
+          // added language) still provisions because those decks are missing
+          // or lack seedProvisionedAt. Failures must not block sign-in.
+          try {
+            const alreadyProvisioned = await areSeedableDecksProvisioned(
+              existingUser.id,
+              preference.languageId
+            );
+            if (!alreadyProvisioned) {
+              await ensureDefaultDecksAndSeeds(existingUser.id, preference.languageId);
+            }
+          } catch (error) {
+            console.error('Failed to provision seed decks on sign-in', error);
+          }
         }
       }
       return true;

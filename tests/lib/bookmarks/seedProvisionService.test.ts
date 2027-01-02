@@ -37,7 +37,10 @@ jest.mock('../../../lib/database/prisma', () => ({
 }))
 
 import prisma from '../../../lib/database/prisma'
-import { ensureDefaultDecksAndSeeds } from '../../../lib/bookmarks/seedProvisionService'
+import {
+  areSeedableDecksProvisioned,
+  ensureDefaultDecksAndSeeds,
+} from '../../../lib/bookmarks/seedProvisionService'
 import { canonicalDefaultTitle } from '../../../lib/bookmarks/defaultDecks'
 
 const mockPrisma = jest.mocked(prisma)
@@ -335,5 +338,128 @@ describe('ensureDefaultDecksAndSeeds', () => {
       'daily summary',
     ])
     expect(decks.find((deck) => deck.id === 'created-travel')?.seedProvisionedAt).toBeInstanceOf(Date)
+  })
+})
+
+describe('areSeedableDecksProvisioned', () => {
+  const userId = 'user-123'
+  const languageId = 'lang-ja'
+  const thaiLanguageId = 'lang-th'
+  const provisioned = new Date('2026-08-29')
+
+  let decks: Deck[]
+
+  const makeDeck = (overrides: Partial<Deck> & Pick<Deck, 'id' | 'title'>): Deck => ({
+    userId,
+    languageId,
+    seedProvisionedAt: null,
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    responseIds: [],
+    ...overrides,
+  })
+
+  const provisionedDefaults = (langId: string): Deck[] =>
+    ['travel', 'counting', 'alphabet', 'verbs', 'introductions', 'daily summary'].map((title) =>
+      makeDeck({
+        id: `${langId}-${title}`,
+        title,
+        languageId: langId,
+        seedProvisionedAt: title === 'daily summary' ? null : provisioned,
+      })
+    )
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    decks = []
+
+    mockPrisma.bookmark.findMany.mockImplementation((async ({ where, select }: any) =>
+      decks
+        .filter((deck) => deck.userId === where.userId && deck.languageId === where.languageId)
+        .map((deck) => {
+          if (!select) return deck
+          const row: Record<string, unknown> = {}
+          for (const key of Object.keys(select)) {
+            if (select[key]) row[key] = (deck as any)[key]
+          }
+          return row
+        })
+    ) as never)
+  })
+
+  it('uses a single lightweight query of title and seedProvisionedAt', async () => {
+    decks = provisionedDefaults(languageId)
+
+    await expect(areSeedableDecksProvisioned(userId, languageId)).resolves.toBe(true)
+
+    expect(mockPrisma.bookmark.findMany).toHaveBeenCalledTimes(1)
+    expect(mockPrisma.bookmark.findMany).toHaveBeenCalledWith({
+      where: { userId, languageId },
+      select: { title: true, seedProvisionedAt: true },
+    })
+    expect(mockPrisma.language.findUnique).not.toHaveBeenCalled()
+    expect(mockPrisma.seedResponse.findMany).not.toHaveBeenCalled()
+    expect(mockPrisma.bookmark.createMany).not.toHaveBeenCalled()
+  })
+
+  it('returns true when every seedable deck already has seedProvisionedAt', async () => {
+    decks = [
+      ...provisionedDefaults(languageId),
+      makeDeck({ id: 'food', title: 'food' }),
+    ]
+
+    await expect(areSeedableDecksProvisioned(userId, languageId)).resolves.toBe(true)
+  })
+
+  it('matches default titles case-insensitively', async () => {
+    decks = provisionedDefaults(languageId).map((deck) => ({
+      ...deck,
+      title: deck.title.toUpperCase(),
+    }))
+
+    await expect(areSeedableDecksProvisioned(userId, languageId)).resolves.toBe(true)
+  })
+
+  it('returns false when a seedable deck is missing seedProvisionedAt', async () => {
+    decks = provisionedDefaults(languageId)
+    const travel = decks.find((deck) => deck.title === 'travel')
+    if (travel) travel.seedProvisionedAt = null
+
+    await expect(areSeedableDecksProvisioned(userId, languageId)).resolves.toBe(false)
+  })
+
+  it('returns false when a default deck is missing', async () => {
+    decks = provisionedDefaults(languageId).filter((deck) => deck.title !== 'daily summary')
+
+    await expect(areSeedableDecksProvisioned(userId, languageId)).resolves.toBe(false)
+  })
+
+  it('returns false for a newly switched language that has no decks yet', async () => {
+    decks = provisionedDefaults(languageId)
+
+    await expect(areSeedableDecksProvisioned(userId, thaiLanguageId)).resolves.toBe(false)
+    expect(mockPrisma.bookmark.findMany).toHaveBeenCalledWith({
+      where: { userId, languageId: thaiLanguageId },
+      select: { title: true, seedProvisionedAt: true },
+    })
+  })
+
+  it('returns false when a language has empty default decks that were never seeded', async () => {
+    decks = ['travel', 'counting', 'alphabet', 'verbs', 'introductions', 'daily summary'].map(
+      (title) =>
+        makeDeck({
+          id: `th-${title}`,
+          title,
+          languageId: thaiLanguageId,
+          seedProvisionedAt: null,
+        })
+    )
+
+    await expect(areSeedableDecksProvisioned(userId, thaiLanguageId)).resolves.toBe(false)
+  })
+
+  it('returns true for a later language once its seedable decks are provisioned', async () => {
+    decks = [...provisionedDefaults(languageId), ...provisionedDefaults(thaiLanguageId)]
+
+    await expect(areSeedableDecksProvisioned(userId, thaiLanguageId)).resolves.toBe(true)
   })
 })
