@@ -1,6 +1,4 @@
 import { NextApiRequest, NextApiResponse } from 'next';
-import fs from 'fs';
-import path from 'path';
 import { requirePagesSessionUser } from '@/lib/user/session';
 import { enforcePagesRateLimit } from '@/lib/rateLimitHttp';
 import {
@@ -10,6 +8,7 @@ import {
 } from '@/lib/stripe/subscriptionService';
 import { completeChat } from '@/lib/gpt/completeChat';
 import { completionFailureResponse } from '@/lib/gpt/completionFailure';
+import { getPrompt } from '@/lib/gpt/promptLoader';
 import {
   THAI_RANDOM_ENGLISH_RETRY,
   thaiTopiclessRandomMissingEnglish,
@@ -24,9 +23,12 @@ const MAX_USER_PROMPT_CHARS = 8000;
 
 const getPromptFromFile = (languageCode: string): string | null => {
   if (!/^[a-z]{2}$/.test(languageCode)) return null;
-  const promptPath = path.join(process.cwd(), 'prompts', `${languageCode}_gpt_prompt.txt`);
-  if (!fs.existsSync(promptPath)) return null;
-  return fs.readFileSync(promptPath, 'utf8');
+  try {
+    return getPrompt(`${languageCode}_gpt_prompt.txt`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
 };
 
 export default async function handler(
