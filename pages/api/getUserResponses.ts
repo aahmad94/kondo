@@ -15,9 +15,11 @@ export default async function handler(
 
   const { page, limit } = req.query;
 
-  // Parse pagination parameters with defaults
+  // Parse pagination parameters with defaults. Cap page size so a client
+  // cannot request an unbounded number of rows (including breakdown blobs).
   const pageNum = page ? parseInt(page as string, 10) : 1;
-  const limitNum = limit ? parseInt(limit as string, 10) : 20;
+  const parsedLimit = limit ? parseInt(limit as string, 10) : 20;
+  const limitNum = Math.min(parsedLimit, 50);
 
   try {
     const result = await getAllUserResponsesByLanguage(userId, pageNum, limitNum);

@@ -193,42 +193,6 @@ export async function updateGPTResponseRank(gptResponseId: string, rank: number)
   }
 }
 
-export async function getUserResponses(userId: string) {
-  try {
-    const responses = await prisma.gPTResponse.findMany({
-      where: {
-        userId: userId,
-        NOT: {
-          bookmarks: {
-            some: {
-              title: 'daily summary'
-            }
-          }
-        }
-      },
-      orderBy: [
-        { rank: 'desc' },     // Higher ranks first
-        { createdAt: 'asc' }  // Newly created items (later date) with same rank are futher down
-      ],
-      select: {
-        id: true,
-        content: true,
-        rank: true,
-        createdAt: true,
-        furigana: true,
-        isFuriganaEnabled: true,
-        isPhoneticEnabled: true,
-        isKanaEnabled: true
-      }
-    });
-
-    return responses;
-  } catch (error) {
-    console.error('Error fetching user responses:', error);
-    throw error;
-  }
-}
-
 export async function toggleResponsePause(responseId: string, isPaused: boolean) {
   if (!responseId) {
     throw new Error('Response ID is required');
@@ -239,9 +203,10 @@ export async function toggleResponsePause(responseId: string, isPaused: boolean)
   }
 
   try {
-    // Check if the response exists
+    // Check if the response exists without loading audio/breakdown blobs
     const response = await prisma.gPTResponse.findUnique({
-      where: { id: responseId }
+      where: { id: responseId },
+      select: { id: true },
     });
 
     if (!response) {
@@ -264,28 +229,24 @@ export async function toggleResponsePause(responseId: string, isPaused: boolean)
 
 export async function getUserResponseStats(userId: string, language: string) {
   try {
-    // First, get all responses without any filtering
-    const allResponses = await prisma.gPTResponse.findMany({
+    const rankGroups = await prisma.gPTResponse.groupBy({
+      by: ['rank'],
       where: {
         userId: userId,
         language: {
           code: language
         }
       },
-      select: {
-        rank: true,
-        bookmarks: {
-          select: {
-            title: true
-          }
-        }
-      }
+      _count: { _all: true },
     });
 
-    const total = allResponses.length;
-    const rank1 = allResponses.filter(r => r.rank === 1).length;
-    const rank2 = allResponses.filter(r => r.rank === 2).length;
-    const rank3 = allResponses.filter(r => r.rank === 3).length;
+    const countForRank = (rank: number) =>
+      rankGroups.find((group) => group.rank === rank)?._count._all ?? 0;
+
+    const total = rankGroups.reduce((sum, group) => sum + group._count._all, 0);
+    const rank1 = countForRank(1);
+    const rank2 = countForRank(2);
+    const rank3 = countForRank(3);
 
     const stats = {
       total,
@@ -544,9 +505,10 @@ export async function updateFuriganaEnabled(responseId: string, isFuriganaEnable
   }
 
   try {
-    // Check if the response exists
+    // Check if the response exists without loading audio/breakdown blobs
     const response = await prisma.gPTResponse.findUnique({
-      where: { id: responseId }
+      where: { id: responseId },
+      select: { id: true },
     });
 
     if (!response) {
@@ -583,9 +545,10 @@ export async function updatePhoneticEnabled(responseId: string, isPhoneticEnable
   }
 
   try {
-    // Check if the response exists
+    // Check if the response exists without loading audio/breakdown blobs
     const response = await prisma.gPTResponse.findUnique({
-      where: { id: responseId }
+      where: { id: responseId },
+      select: { id: true },
     });
 
     if (!response) {
@@ -622,9 +585,10 @@ export async function updateKanaEnabled(responseId: string, isKanaEnabled: boole
   }
 
   try {
-    // Check if the response exists
+    // Check if the response exists without loading audio/breakdown blobs
     const response = await prisma.gPTResponse.findUnique({
-      where: { id: responseId }
+      where: { id: responseId },
+      select: { id: true },
     });
 
     if (!response) {
