@@ -5,6 +5,10 @@ import { normalizeFuriganaArray, normalizeFuriganaHtml } from '@/lib/utils/furig
 import { requirePagesSessionUser } from '@/lib/user/session';
 import { enforcePagesRateLimit } from '@/lib/rateLimitHttp';
 
+export const config = {
+  maxDuration: 60,
+};
+
 function isPersistedResponseId(responseId: unknown): responseId is string {
   return Boolean(
     typeof responseId === 'string' &&

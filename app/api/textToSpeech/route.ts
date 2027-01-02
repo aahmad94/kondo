@@ -8,6 +8,8 @@ import {
   quotaExceededResponse,
 } from '@/lib/stripe/subscriptionService';
 
+export const maxDuration = 60;
+
 // Quota note: TTS counting (and the up-front "have you maxed out today?"
 // check) lives inside the service layer (`convertTextToSpeech` /
 // `getCommunityAudio`). That layer dedups via the `QuotaConsumption` table

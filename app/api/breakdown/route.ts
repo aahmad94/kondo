@@ -8,6 +8,8 @@ import {
   quotaExceededResponse,
 } from '@/lib/stripe/subscriptionService';
 
+export const maxDuration = 60;
+
 // Quota note: breakdown counting (and the up-front "have you maxed out today?"
 // check) lives inside the service layer (`getBreakdown` / `getCommunityBreakdown`).
 // That layer dedups via the `QuotaConsumption` table so each (user, responseId)
