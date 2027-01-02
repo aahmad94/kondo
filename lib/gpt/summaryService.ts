@@ -210,6 +210,7 @@ async function transformSummaryResponses(responses: Array<{
   isKanaEnabled: boolean;
   breakdown: string | null;
   mobileBreakdown: string | null;
+  responseType?: string;
   source: string;
   communityResponseId: string | null;
   note: string | null;
@@ -232,6 +233,71 @@ async function transformSummaryResponses(responses: Array<{
       isSharedToCommunity
     };
   });
+}
+
+const dojoSampleResponseSelect = {
+  id: true,
+  content: true,
+  createdAt: true,
+  rank: true,
+  isPaused: true,
+  furigana: true,
+  isFuriganaEnabled: true,
+  isPhoneticEnabled: true,
+  isKanaEnabled: true,
+  breakdown: true,
+  mobileBreakdown: true,
+  responseType: true,
+  source: true,
+  communityResponseId: true,
+  note: true,
+  communityResponse: {
+    select: {
+      id: true,
+      isActive: true,
+      creatorAlias: true
+    }
+  },
+  bookmarks: {
+    select: {
+      id: true,
+      title: true
+    }
+  }
+} as const;
+
+const DOJO_RANK_SAMPLES = [
+  { rank: 1, take: 4 },
+  { rank: 2, take: 3 },
+  { rank: 3, take: 2 },
+] as const;
+
+async function sampleDojoResponseIds(
+  userId: string,
+  languageId: string,
+  rank: number,
+  take: number,
+): Promise<string[]> {
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT r.id
+    FROM "GPTResponse" AS r
+    WHERE r."userId" = ${userId}
+      AND r."languageId" = ${languageId}
+      AND r."isPaused" = false
+      AND r.rank = ${rank}
+      AND EXISTS (
+        SELECT 1
+        FROM "_BookmarksToResponses" AS btr
+        INNER JOIN "Bookmark" AS b ON b.id = btr."A"
+        WHERE btr."B" = r.id
+          AND b.title <> ${'daily summary'}
+          AND b.title <> ${''}
+      )
+    ORDER BY random()
+    LIMIT ${take}
+  `;
+
+  return rows.map((row) => row.id);
 }
 
 async function loadCurrentPeriodSummary(userId: string, languageId: string, periodStart: Date) {
@@ -344,55 +410,23 @@ export async function generateUserSummary(userId: string, forceRefresh: boolean 
             continue;
           }
         }
-        const bookmarkFilter = {
-          userId,
-          languageId,
-          isPaused: false,
-          bookmarks: {
-            some: {
-              AND: [
-                { title: { not: 'daily summary' } },
-                { title: { not: '' } }
-              ]
-            }
-          }
-        };
-        const getRandomUserResponses = async (rank: number, take: number) => {
-          // console.log(`[generateUserSummary] Fetching responses for user ${userId}, language ${languageId}, rank ${rank}`);
-          const query = {
-            where: { ...bookmarkFilter, rank: rank },
-            select: { id: true, content: true, createdAt: true, rank: true, isPaused: true, furigana: true, isFuriganaEnabled: true, isPhoneticEnabled: true, isKanaEnabled: true, breakdown: true, mobileBreakdown: true, responseType: true, source: true, communityResponseId: true, note: true, communityResponse: { select: { id: true, isActive: true, creatorAlias: true } }, bookmarks: { select: { id: true, title: true } } }
-          };
-          const responses = await prisma.gPTResponse.findMany(query);
-          // console.log(`[generateUserSummary] Found ${responses.length} responses for user ${userId}, language ${languageId}, rank ${rank}`);
-          
-          // Get sharing status for all responses in this batch
-          const responseIds = responses.map(r => r.id);
-          const sharedResponseIds = await getSharedResponseIds(responseIds);
-          
-          const transformedResponses = responses.map(response => {
-            const { bookmarks, ...rest } = response;
-            const isSharedToCommunity = calculateIsSharedToCommunity(response, sharedResponseIds);
-            
-            return {
-              ...rest,
-              decks: bookmarks.reduce((acc, bookmark) => {
-                acc[bookmark.id] = bookmark.title;
-                return acc;
-              }, {} as Record<string, string>),
-              isSharedToCommunity
-            };
-          });
-          for (let i = transformedResponses.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [transformedResponses[i], transformedResponses[j]] = [transformedResponses[j], transformedResponses[i]];
-          }
-          return transformedResponses.slice(0, take);
-        };
-        const rank1Responses = await getRandomUserResponses(1, 4);
-        const rank2Responses = await getRandomUserResponses(2, 3);
-        const rank3Responses = await getRandomUserResponses(3, 2);
-        const languageResponses = [...rank1Responses, ...rank2Responses, ...rank3Responses];
+        const sampledIdsByRank = await Promise.all(
+          DOJO_RANK_SAMPLES.map(({ rank, take }) =>
+            sampleDojoResponseIds(userId, languageId, rank, take)
+          )
+        );
+        const sampledIds = sampledIdsByRank.flat();
+        const sampledResponses = sampledIds.length === 0
+          ? []
+          : await prisma.gPTResponse.findMany({
+              where: { id: { in: sampledIds } },
+              select: dojoSampleResponseSelect
+            });
+        const sampledById = new Map(sampledResponses.map((response) => [response.id, response]));
+        const orderedSampledResponses = sampledIds
+          .map((id) => sampledById.get(id))
+          .filter((response): response is NonNullable<typeof response> => Boolean(response));
+        const languageResponses = await transformSummaryResponses(orderedSampledResponses);
         // console.log(`[generateUserSummary] Total responses to save for user ${userId}, language ${languageId}: ${languageResponses.length}`);
         if (languageResponses.length > 0) {
           // Concurrent first-loads of a missing/stale summary should not each
@@ -405,39 +439,27 @@ export async function generateUserSummary(userId: string, forceRefresh: boolean 
               continue;
             }
           }
-          const savedSummary = await prisma.dailySummary.create({
-            data: {
-              user: { connect: { id: userId } },
-              language: { connect: { id: languageId } },
-              responses: { connect: languageResponses.map(response => ({ id: response.id })) }
-            },
-            include: { responses: true }
+          const savedSummary = await prisma.$transaction(async (tx) => {
+            const summary = await tx.dailySummary.create({
+              data: {
+                user: { connect: { id: userId } },
+                language: { connect: { id: languageId } },
+                responses: { connect: languageResponses.map(response => ({ id: response.id })) }
+              }
+            });
+            await tx.bookmark.update({
+              where: { id: dailySummaryBookmark.id },
+              data: {
+                responses: {
+                  connect: languageResponses.map(response => ({ id: response.id }))
+                }
+              }
+            });
+            return summary;
           });
           // set createdAt to the createdAt of the savedSummary
           createdAt = savedSummary.createdAt;
           // console.log(`[generateUserSummary] Saved new daily summary for user ${userId}, language ${languageId}`);
-          
-          // Batch bookmark updates to reduce database load
-          const BOOKMARK_BATCH_SIZE = 10;
-          const responseBatches = [];
-          for (let i = 0; i < languageResponses.length; i += BOOKMARK_BATCH_SIZE) {
-            responseBatches.push(languageResponses.slice(i, i + BOOKMARK_BATCH_SIZE));
-          }
-          
-          for (const responseBatch of responseBatches) {
-            await Promise.all(responseBatch.map(response => 
-              prisma.gPTResponse.update({
-                where: { id: response.id },
-                data: { bookmarks: { connect: { id: dailySummaryBookmark.id } } }
-              })
-            ));
-            
-            // Small delay between bookmark batches if there are multiple batches
-            if (responseBatches.length > 1) {
-              await new Promise(resolve => setTimeout(resolve, 100));
-            }
-          }
-          // console.log(`[generateUserSummary] Added daily summary bookmark to responses for user ${userId}, language ${languageId}`);
           allResponses.push(...languageResponses);
         }
       } catch (error) {
