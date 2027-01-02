@@ -9,6 +9,10 @@ import {
   retryFailedSummaryFunction,
   provisionUserSeedDecksFunction
 } from '@/lib/inngest';
+import {
+  fanOutUserEvents,
+  fetchEmailSubscriberUserIds,
+} from '@/lib/inngest/emailFanOut';
 
 // Initialize the Inngest client
 const inngest = new Inngest({ id: 'Kondo' });
@@ -96,12 +100,10 @@ const initDojoFanOutFunction = inngest.createFunction(
         }
       }
       
-      await prisma.$disconnect();
       console.log("[Inngest] Summary generation fan-out completed");
       return { success: true, usersProcessed: users.length };
     } catch (error) {
       console.error("[Inngest] Error in summary generation fan-out:", error);
-      await prisma.$disconnect();
       throw error;
     }
   }
@@ -118,48 +120,16 @@ const dailyEmailTriggerFunction = inngest.createFunction(
     try {
       console.log("[Inngest] Starting daily email trigger (fan-out)...");
       
-      // Get all users with daily email subscriptions OR streak >= 1
-      const userSubscriptions = await step.run("fetch-email-subscribers", async () => {
-        const [emailSubscribers, usersWithStreak] = await Promise.all([
-          // Users with daily email subscriptions
-          prisma.userLanguageSubscription.findMany({
-            where: {
-              subscribed: true,
-              emailFrequency: 'daily'
-            },
-            select: { userId: true },
-            distinct: ['userId']
-          }),
-          // Users with streak >= 1
-          prisma.streak.findMany({
-            where: {
-              currentStreak: { gte: 1 }
-            },
-            select: { userId: true }
-          })
-        ]);
-        
-        // Combine and deduplicate user IDs
-        const eligibleUserIds = new Set([
-          ...emailSubscribers.map(s => s.userId),
-          ...usersWithStreak.map(s => s.userId)
-        ]);
-        
-        const subscriptions = Array.from(eligibleUserIds).map(userId => ({ userId }));
-        console.log(`[Inngest] Found ${subscriptions.length} eligible users (${emailSubscribers.length} with daily email subscriptions, ${usersWithStreak.length} with streak >= 1)`);
-        return subscriptions;
+      const userIds = await step.run("fetch-email-subscribers", async () => {
+        const subscriberIds = await fetchEmailSubscriberUserIds('daily');
+        console.log(`[Inngest] Found ${subscriberIds.length} users with daily email subscriptions`);
+        return subscriberIds;
       });
       
-      // Fan out email events
-      await Promise.all(userSubscriptions.map(subscription =>
-        step.sendEvent("send.daily.emails", { 
-          name: "send.daily.emails", 
-          data: { userId: subscription.userId }
-        })
-      ));
+      await fanOutUserEvents(step, "send.daily.emails", userIds);
       
       console.log("[Inngest] Daily email fan-out completed");
-      return { success: true, usersProcessed: userSubscriptions.length };
+      return { success: true, usersProcessed: userIds.length };
     } catch (error) {
       console.error("[Inngest] Error in daily email fan-out:", error);
       throw error;
@@ -180,48 +150,16 @@ const weeklyEmailTriggerFunction = inngest.createFunction(
     try {
       console.log("[Inngest] Starting weekly email digest...");
       
-      // Get all users with weekly email subscriptions OR streak >= 1
-      const weeklySubscriptions = await step.run("fetch-weekly-subscribers", async () => {
-        const [emailSubscribers, usersWithStreak] = await Promise.all([
-          // Users with weekly email subscriptions
-          prisma.userLanguageSubscription.findMany({
-            where: {
-              subscribed: true,
-              emailFrequency: 'weekly'
-            },
-            select: { userId: true },
-            distinct: ['userId']
-          }),
-          // Users with streak >= 1
-          prisma.streak.findMany({
-            where: {
-              currentStreak: { gte: 1 }
-            },
-            select: { userId: true }
-          })
-        ]);
-        
-        // Combine and deduplicate user IDs
-        const eligibleUserIds = new Set([
-          ...emailSubscribers.map(s => s.userId),
-          ...usersWithStreak.map(s => s.userId)
-        ]);
-        
-        const subscriptions = Array.from(eligibleUserIds).map(userId => ({ userId }));
-        console.log(`[Inngest] Found ${subscriptions.length} eligible users (${emailSubscribers.length} with weekly email subscriptions, ${usersWithStreak.length} with streak >= 1)`);
-        return subscriptions;
+      const userIds = await step.run("fetch-weekly-subscribers", async () => {
+        const subscriberIds = await fetchEmailSubscriberUserIds('weekly');
+        console.log(`[Inngest] Found ${subscriberIds.length} users with weekly email subscriptions`);
+        return subscriberIds;
       });
       
-      // Fan out weekly email events
-      await Promise.all(weeklySubscriptions.map(subscription =>
-        step.sendEvent("send.weekly.emails", { 
-          name: "send.weekly.emails", 
-          data: { userId: subscription.userId }
-        })
-      ));
+      await fanOutUserEvents(step, "send.weekly.emails", userIds);
       
       console.log("[Inngest] Weekly email fan-out completed");
-      return { success: true, usersProcessed: weeklySubscriptions.length };
+      return { success: true, usersProcessed: userIds.length };
     } catch (error) {
       console.error("[Inngest] Error in weekly email fan-out:", error);
       throw error;
