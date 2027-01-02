@@ -17,6 +17,7 @@ interface StandardResponseProps {
   hideContent?: boolean;
   containerWidth?: number;
   isFlashcard?: boolean;
+  allowFuriganaGeneration?: boolean;
 }
 
 // Component for placeholder lines when content is hidden
@@ -51,7 +52,7 @@ const PlaceholderLine = ({
   );
 };
 
-export default function StandardResponse({ items, selectedLanguage = 'ja', responseId, cachedFurigana, onFuriganaGenerated, isFuriganaEnabled = false, isPhoneticEnabled = true, isKanaEnabled = true, responseType = 'response', hideContent = false, containerWidth = 20, isFlashcard = false }: StandardResponseProps) {
+export default function StandardResponse({ items, selectedLanguage = 'ja', responseId, cachedFurigana, onFuriganaGenerated, isFuriganaEnabled = false, isPhoneticEnabled = true, isKanaEnabled = true, responseType = 'response', hideContent = false, containerWidth = 20, isFlashcard = false, allowFuriganaGeneration = false }: StandardResponseProps) {
   // Auto-enable furigana for clarifications in Japanese
   const shouldShowFurigana = isFuriganaEnabled || (responseType === 'clarification' && selectedLanguage === 'ja');
   // Auto-hide kana (hiragana/katakana line 2) for Japanese clarifications (furigana already shows reading)
@@ -108,6 +109,10 @@ export default function StandardResponse({ items, selectedLanguage = 'ja', respo
   useEffect(() => {
     const generateFurigana = async () => {
       if (!shouldUseFurigana) return;
+      // Clarification cards batch furigana in the parent after toggle/expand.
+      if (responseType === 'clarification') return;
+      // Do not generate on mount. Cached ruby still renders from the sync effect.
+      if (!allowFuriganaGeneration) return;
       
       // Cached study-card text is not ruby, so it must be generated again.
       const safeCached = normalizeFuriganaHtml(cachedFurigana);
@@ -133,14 +138,13 @@ export default function StandardResponse({ items, selectedLanguage = 'ja', respo
         setRetryCount(0); // Reset retry count on success
       } catch (error) {
         console.error('Error generating furigana:', error);
-        // If this is the first few attempts and we haven't succeeded yet, retry
-        if (retryCount < 3) {
+        // Retry once after the first failure, then show the original text.
+        if (retryCount < 1) {
           console.log(`Retrying furigana generation (attempt ${retryCount + 1})`);
           setTimeout(() => {
             setRetryCount(prev => prev + 1);
-          }, 1000 * (retryCount + 1)); // Exponential backoff: 1s, 2s, 3s
+          }, 1000 * (retryCount + 1));
         } else {
-          // After 3 retries, give up and show original text
           setFuriganaText(''); 
         }
       } finally {
@@ -149,7 +153,7 @@ export default function StandardResponse({ items, selectedLanguage = 'ja', respo
     };
 
     generateFurigana();
-  }, [shouldUseFurigana, processedItems[0], processedItems[1], retryCount, responseId, cachedFurigana, furiganaText]);
+  }, [shouldUseFurigana, processedItems[0], processedItems[1], retryCount, responseId, cachedFurigana, furiganaText, allowFuriganaGeneration, responseType]);
 
   // If this is a Japanese 4-line response, render the enhanced version
   if (isJapaneseFourLine) {
