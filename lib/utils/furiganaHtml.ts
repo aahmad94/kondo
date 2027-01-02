@@ -73,3 +73,30 @@ export function normalizeFuriganaArray(raw: string | null | undefined): string[]
   }
   return items;
 }
+
+/** True when cached furigana can actually be rendered on the card. */
+export function hasRenderableFurigana(
+  raw: string | null | undefined,
+  responseType?: string | null,
+): boolean {
+  if (responseType === 'clarification') {
+    return Boolean(normalizeFuriganaArray(raw));
+  }
+  return Boolean(normalizeFuriganaHtml(raw));
+}
+
+/**
+ * Furigana is displayed only when the card wants it on and ruby is available.
+ * A Japanese default of `isFuriganaEnabled: true` with no cache is not "shown".
+ */
+export function isFuriganaDisplayed(
+  enabled: boolean,
+  raw: string | null | undefined,
+  responseType?: string | null,
+): boolean {
+  return Boolean(enabled) && hasRenderableFurigana(raw, responseType);
+}
+
+export function furiganaToggleLabel(displayed: boolean): 'Hide furigana' | 'Show furigana' {
+  return displayed ? 'Hide furigana' : 'Show furigana';
+}

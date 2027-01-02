@@ -33,7 +33,7 @@ import Tooltip from './Tooltip';
 import { trackBreakdownClick, trackPauseToggle, trackChangeRank } from '@/lib/analytics';
 import { checkGPTResponseDeletionImpactAction, deleteGPTResponseWithCascadeAction } from '../../actions/community';
 import { saveNoteAction } from '../../actions/notes';
-import { extractExpressions, prepareTextForSpeech, parseClarificationResponse, normalizeFuriganaArray } from '@/lib/utils';
+import { extractExpressions, prepareTextForSpeech, parseClarificationResponse, normalizeFuriganaArray, isFuriganaDisplayed, furiganaToggleLabel } from '@/lib/utils';
 import { useTheme } from '../contexts/ThemeContext';
 
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -328,9 +328,13 @@ export default function GPTResponse({
     };
   }, []);
 
+  // Preference can default on for Japanese, but the menu follows what is rendered.
+  const furiganaDisplayed = isFuriganaDisplayed(localFuriganaEnabled, currentFurigana, responseType);
+
   // Handle furigana toggle
   const handleFuriganaToggle = async () => {
-    const newState = !localFuriganaEnabled;
+    const newState = !furiganaDisplayed;
+    const previousEnabled = localFuriganaEnabled;
     setLocalFuriganaEnabled(newState);
     if (newState) {
       setFuriganaRequested(true);
@@ -347,7 +351,7 @@ export default function GPTResponse({
       } catch (error) {
         console.error('Error updating furigana enabled state:', error);
         // Revert the state if the API call fails
-        setLocalFuriganaEnabled(!newState);
+        setLocalFuriganaEnabled(previousEnabled);
       }
     }
   };
@@ -1003,11 +1007,7 @@ export default function GPTResponse({
                         }`}
                       >
                         <span>
-                          {localFuriganaEnabled ? (
-                            <span>Hide furigana</span>
-                          ) : (
-                            <span>Show furigana</span>
-                          )}
+                          <span>{furiganaToggleLabel(furiganaDisplayed)}</span>
                         </span>
                       </button>
                     )}
