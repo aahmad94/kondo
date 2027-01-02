@@ -10,6 +10,10 @@ import {
   provisionUserSeedDecksFunction
 } from '@/lib/inngest';
 
+export const config = {
+  maxDuration: 300,
+};
+
 // Initialize the Inngest client
 const inngest = new Inngest({ id: 'Kondo' });
 

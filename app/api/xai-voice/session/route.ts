@@ -15,6 +15,7 @@ import {
 } from '@/lib/stripe/subscriptionService';
 
 export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 const XAI_CLIENT_SECRETS_URL = 'https://api.x.ai/v1/realtime/client_secrets';
 /** Grok Voice Think Fast 2.0 — flagship speech-to-speech model (July 2026). */
