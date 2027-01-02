@@ -3,6 +3,12 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/pages/api/auth/[...nextauth]';
 import { enforceAppRateLimit } from '@/lib/rateLimitHttp';
 import {
+  cacheVoiceSecret,
+  getReusableVoiceSecret,
+  parseExpiresAtMs,
+  voiceSessionCacheKey,
+} from '@/lib/gpt/voiceSessionCache';
+import {
   checkVoiceChatQuota,
   incrementVoiceChatUsage,
   quotaExceededResponse,
@@ -26,25 +32,11 @@ export async function POST(request: Request) {
 
     const userId = (session as any)?.userId || (session?.user as any)?.id;
 
-    // Enforce weekly voice chat quota for authenticated users
-    if (userId) {
-      const quota = await checkVoiceChatQuota(userId);
-      if (!quota.allowed) {
-        return NextResponse.json(quotaExceededResponse('voice', quota), { status: 429 });
-      }
-    }
-
-    const apiKey = process.env.XAI_VOICE_API_KEY;
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: 'Voice API is not configured' },
-        { status: 503 }
-      );
-    }
-
     const body = await request.json().catch(() => ({}));
     const responseText: string = typeof body?.responseText === 'string' ? body.responseText : '';
     const language: string = typeof body?.language === 'string' ? body.language : 'en';
+    const responseId: string | null =
+      typeof body?.responseId === 'string' ? body.responseId : null;
 
     // Keep system prompt scoped tightly to the referenced GPT response.
     const instructions = [
@@ -65,6 +57,40 @@ export async function POST(request: Request) {
       responseText || '(no content provided)',
       '--- REFERENCED CONTENT END ---',
     ].join('\n');
+
+    const cacheKey = userId
+      ? voiceSessionCacheKey(userId, responseId, responseText)
+      : null;
+
+    // Reopening the modal within the secret lifetime reuses the same mint
+    // and does not increment weekly usage again.
+    if (cacheKey) {
+      const cached = getReusableVoiceSecret(cacheKey, responseText);
+      if (cached) {
+        return NextResponse.json({
+          value: cached.value,
+          expires_at: cached.expiresAt,
+          instructions: cached.instructions,
+          model: cached.model,
+        });
+      }
+    }
+
+    // Enforce weekly voice chat quota for authenticated users before minting.
+    if (userId) {
+      const quota = await checkVoiceChatQuota(userId);
+      if (!quota.allowed) {
+        return NextResponse.json(quotaExceededResponse('voice', quota), { status: 429 });
+      }
+    }
+
+    const apiKey = process.env.XAI_VOICE_API_KEY;
+    if (!apiKey) {
+      return NextResponse.json(
+        { error: 'Voice API is not configured' },
+        { status: 503 }
+      );
+    }
 
     const res = await fetch(XAI_CLIENT_SECRETS_URL, {
       method: 'POST',
@@ -98,9 +124,21 @@ export async function POST(request: Request) {
 
     const data = await res.json();
 
-    // Count a successful session mint toward the weekly voice chat quota
+    // Count a successful first mint toward the weekly voice chat quota.
+    // Reopens that reuse the cached secret skip this increment.
     if (userId) {
       await incrementVoiceChatUsage(userId);
+    }
+
+    if (cacheKey && typeof data?.value === 'string' && data.value) {
+      cacheVoiceSecret(cacheKey, {
+        value: data.value,
+        expiresAt: data.expires_at,
+        expiresAtMs: parseExpiresAtMs(data.expires_at),
+        instructions,
+        model: XAI_VOICE_MODEL,
+        responseText,
+      });
     }
 
     return NextResponse.json({

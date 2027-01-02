@@ -13,6 +13,7 @@ interface VoiceChatModalProps {
   onClose: () => void;
   responseText: string;
   language?: string;
+  responseId?: string | null;
 }
 
 interface TranscriptEntry {
@@ -59,6 +60,7 @@ const VoiceChatModal: React.FC<VoiceChatModalProps> = ({
   onClose,
   responseText,
   language = 'en',
+  responseId,
 }) => {
   const [status, setStatus] = useState<ConnectionStatus>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -354,7 +356,7 @@ const VoiceChatModal: React.FC<VoiceChatModalProps> = ({
       const sessionRes = await fetch('/api/xai-voice/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ responseText, language }),
+        body: JSON.stringify({ responseText, language, responseId }),
         signal: abortController.signal,
       });
 
